@@ -1,0 +1,6 @@
+{
+  "name": "AgencyOS",
+  "description": "Digital agency production management system (Phase 0 architecture review — awaiting Cloud SQL and web/backend environment)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

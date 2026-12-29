@@ -1,0 +1,785 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "AgencyOS invite-only user account profile, role, lifecycle status, and locale preference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "email": { "type": "string", "format": "email", "description": "Verified account email address." },
+        "displayName": { "type": "string", "description": "User full display name (1..120 chars)." },
+        "preferredLocale": { "type": "string", "enum": ["en", "hi"], "description": "Preferred UI locale code." },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "administrator", "project_manager", "team_leader", "employee", "accountant", "client"],
+          "description": "Authoritative AgencyOS role."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["invited", "active", "suspended"],
+          "description": "Account lifecycle status (suspended = deactivated)."
+        },
+        "inviteId": { "type": "string", "description": "Optional SHA-256 invitation document ID used when claiming access." },
+        "invitedByUid": { "type": "string", "description": "Optional UID of the Owner/Admin who invited this user." },
+        "deactivatedAt": { "type": "string", "format": "date-time", "description": "Optional UTC timestamp when account was deactivated." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "UTC server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "UTC server timestamp." }
+      },
+      "required": ["userId", "email", "displayName", "preferredLocale", "role", "status", "createdAt", "updatedAt"]
+    },
+    "UserInvitation": {
+      "title": "UserInvitation",
+      "description": "Single-use invite-only token keyed by lowercase SHA-256 hex digest of normalized email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "description": "Normalized lowercase invited email address." },
+        "displayName": { "type": "string", "description": "Invited user name (1..120 chars)." },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "administrator", "project_manager", "team_leader", "employee", "accountant", "client"]
+        },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "invitedByUid": { "type": "string" },
+        "invitedByEmail": { "type": "string" },
+        "acceptedByUid": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "acceptedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "status", "invitedByUid", "invitedByEmail", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "AiSession": {
+      "title": "AiSession",
+      "description": "Private high-thinking Gemini Advisor prompt and response saved under the owning user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "prompt": { "type": "string" },
+        "response": { "type": "string" },
+        "modelName": { "type": "string" },
+        "thinkingLevel": { "type": "string", "enum": ["HIGH", "LOW", "MINIMAL"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "prompt", "response", "modelName", "thinkingLevel", "createdAt", "updatedAt"]
+    },
+    "AgencyGeneralSettings": {
+      "title": "AgencyGeneralSettings",
+      "description": "General agency profile, address, state, contacts, language, timezone, and working schedule (Owner & Admin writable).",
+      "type": "object",
+      "properties": {
+        "agencyName": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "address": { "type": "string" },
+        "stateName": { "type": "string" },
+        "stateCode": { "type": "string" },
+        "contactEmail": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "website": { "type": "string" },
+        "timezone": { "type": "string" },
+        "defaultLanguage": { "type": "string", "enum": ["en", "hi"] },
+        "workingDays": { "type": "array", "items": { "type": "string" } },
+        "workStartTime": { "type": "string" },
+        "workEndTime": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["agencyName", "stateCode", "timezone", "defaultLanguage", "workingDays", "workStartTime", "workEndTime", "updatedAt"]
+    },
+    "AgencyFinanceSettings": {
+      "title": "AgencyFinanceSettings",
+      "description": "Agency billing, GSTIN, currency, invoice prefix, and payment defaults (Owner & Accountant ONLY).",
+      "type": "object",
+      "properties": {
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "gstin": { "type": "string" },
+        "invoicePrefix": { "type": "string" },
+        "fiscalYearStartMonth": { "type": "integer" },
+        "defaultGstRateBps": { "type": "integer" },
+        "paymentTermsDays": { "type": "integer" },
+        "bankDetailsNote": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["currency", "invoicePrefix", "fiscalYearStartMonth", "defaultGstRateBps", "paymentTermsDays", "updatedAt"]
+    },
+    "AgencySecuritySettings": {
+      "title": "AgencySecuritySettings",
+      "description": "Session expiry, MFA policy, invite expiry, and password rules (Owner ONLY writable).",
+      "type": "object",
+      "properties": {
+        "sessionTimeoutMinutes": { "type": "integer" },
+        "requireMfaForAdmins": { "type": "boolean" },
+        "passwordMinLength": { "type": "integer" },
+        "inviteExpiryDays": { "type": "integer" },
+        "enforceVerifiedEmail": { "type": "boolean" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionTimeoutMinutes", "requireMfaForAdmins", "passwordMinLength", "inviteExpiryDays", "enforceVerifiedEmail", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit trail for auth, role, deactivation, and settings changes.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Agency sales lead with integer paise value, pipeline stage, required lost reason, soft archive, and idempotent client conversion link.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "company": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "source": { "type": "string" },
+        "service": { "type": "string" },
+        "estimatedValuePaise": { "type": "integer" },
+        "assigneeUid": { "type": "string" },
+        "assigneeName": { "type": "string" },
+        "followUpDate": { "type": "string" },
+        "notes": { "type": "string" },
+        "stage": {
+          "type": "string",
+          "enum": ["new", "contacted", "qualified", "proposal_sent", "negotiation", "won", "lost"]
+        },
+        "lostReason": { "type": "string" },
+        "convertedClientId": { "type": "string" },
+        "convertedAt": { "type": "string", "format": "date-time" },
+        "isArchived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "estimatedValuePaise", "stage", "isArchived", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Agency client account with sequential client code, optional GSTIN, account manager ownership, soft archive, and activity/documents.",
+      "type": "object",
+      "properties": {
+        "clientCode": { "type": "string" },
+        "name": { "type": "string" },
+        "company": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "state": { "type": "string" },
+        "gstin": { "type": "string" },
+        "category": { "type": "string" },
+        "accountManagerUid": { "type": "string" },
+        "accountManagerName": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "inactive", "archived"] },
+        "notes": { "type": "string" },
+        "sourceLeadId": { "type": "string" },
+        "isArchived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientCode", "name", "status", "isArchived", "createdAt", "updatedAt"]
+    },
+    "CrmActivity": {
+      "title": "CrmActivity",
+      "description": "Append-only activity timeline entry under a Lead or Client.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "type": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "type", "note", "createdAt"]
+    },
+    "ClientDocument": {
+      "title": "ClientDocument",
+      "description": "Client document metadata with validated HTTPS link (binary storage requires private GCS).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "url": { "type": "string", "format": "uri" },
+        "uploadedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "url", "uploadedByUid", "createdAt"]
+    },
+    "ClientKey": {
+      "title": "ClientKey",
+      "description": "Deterministic SHA-256 index document (email_<hash> or phone_<hash>) preventing duplicate clients during transactional lead conversion.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["email", "phone"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "kind", "createdAt"]
+    },
+    "Counter": {
+      "title": "Counter",
+      "description": "Monotonic transaction counter for sequential client codes (CLT-XXXX).",
+      "type": "object",
+      "properties": {
+        "nextValue": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nextValue", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Agency project with validated ISO start/deadline dates, priority, 7 statuses, progress percent, team membership, and NO embedded budget fields.",
+      "type": "object",
+      "properties": {
+        "projectCode": { "type": "string" },
+        "name": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "clientUserUid": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "managerUid": { "type": "string" },
+        "managerName": { "type": "string" },
+        "teamMemberUids": { "type": "array", "items": { "type": "string" } },
+        "teamMemberNames": { "type": "array", "items": { "type": "string" } },
+        "startDate": { "type": "string", "format": "date" },
+        "deadline": { "type": "string", "format": "date" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["planning", "not_started", "in_progress", "on_hold", "in_review", "completed", "cancelled"] },
+        "progressPercent": { "type": "integer" },
+        "isArchived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectCode", "name", "teamMemberUids", "startDate", "deadline", "priority", "status", "progressPercent", "isArchived", "createdAt", "updatedAt"]
+    },
+    "ProjectBudget": {
+      "title": "ProjectBudget",
+      "description": "Segregated project budget stored in integer paise under /projects/{id}/finance/budget; readable only by Owner, Admin, Accountant, and assigned PM.",
+      "type": "object",
+      "properties": {
+        "budgetPaise": { "type": "integer" },
+        "spentPaise": { "type": "integer" },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "notes": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["budgetPaise", "spentPaise", "currency", "updatedAt"]
+    },
+    "Milestone": {
+      "title": "Milestone",
+      "description": "Project milestone with ISO due date, status, progress percentage, and client visibility.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "dueDate": { "type": "string", "format": "date" },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "completed", "blocked"] },
+        "progressPercent": { "type": "integer" },
+        "clientVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "dueDate", "status", "progressPercent", "clientVisible", "createdAt", "updatedAt"]
+    },
+    "Deliverable": {
+      "title": "Deliverable",
+      "description": "Project deliverable item tracked through draft, submitted, approved, and changes_requested.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "milestoneId": { "type": "string" },
+        "url": { "type": "string", "format": "uri" },
+        "status": { "type": "string", "enum": ["draft", "submitted", "approved", "changes_requested"] },
+        "dueDate": { "type": "string", "format": "date" },
+        "clientVisible": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "status", "clientVisible", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ApprovalRecord": {
+      "title": "ApprovalRecord",
+      "description": "Immutable approval or changes-requested audit record for a project deliverable.",
+      "type": "object",
+      "properties": {
+        "deliverableId": { "type": "string" },
+        "deliverableTitle": { "type": "string" },
+        "decision": { "type": "string", "enum": ["approved", "changes_requested"] },
+        "comment": { "type": "string" },
+        "decidedByUid": { "type": "string" },
+        "decidedByEmail": { "type": "string" },
+        "decidedByRole": { "type": "string" },
+        "decidedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deliverableId", "deliverableTitle", "decision", "decidedByUid", "decidedByEmail", "decidedByRole", "decidedAt"]
+    },
+    "DiscussionComment": {
+      "title": "DiscussionComment",
+      "description": "Append-only project discussion thread comment with internal-only visibility gate for clients.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorEmail": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "body": { "type": "string" },
+        "isInternal": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorEmail", "authorRole", "body", "isInternal", "createdAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Agency task with assignees, team leader, priority, deadline, 6 statuses, recurrence metadata, timer state, logged minutes, progress, and clientVisible flag.",
+      "type": "object",
+      "properties": {
+        "taskCode": { "type": "string" },
+        "title": { "type": "string" },
+        "projectId": { "type": "string" },
+        "projectName": { "type": "string" },
+        "clientUserUid": { "type": "string" },
+        "assigneeUids": { "type": "array", "items": { "type": "string" } },
+        "assigneeNames": { "type": "array", "items": { "type": "string" } },
+        "teamLeaderUid": { "type": "string" },
+        "teamLeaderName": { "type": "string" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["to_do", "in_progress", "in_review", "revision_required", "completed", "cancelled"] },
+        "description": { "type": "string" },
+        "deadline": { "type": "string", "format": "date" },
+        "progressPercent": { "type": "integer" },
+        "clientVisible": { "type": "boolean" },
+        "recurrenceRule": { "type": "string", "enum": ["none", "daily", "weekly", "monthly"] },
+        "recurrenceSeriesId": { "type": "string" },
+        "occurrenceKey": { "type": "string" },
+        "nextOccurrenceCreated": { "type": "boolean" },
+        "activeTimerStartedAt": { "type": "string", "format": "date-time" },
+        "activeTimerByUid": { "type": "string" },
+        "totalMinutesLogged": { "type": "integer" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "completedByUid": { "type": "string" },
+        "isArchived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["taskCode", "title", "assigneeUids", "priority", "status", "deadline", "progressPercent", "clientVisible", "recurrenceRule", "totalMinutesLogged", "isArchived", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "TaskChecklistItem": {
+      "title": "TaskChecklistItem",
+      "description": "Checklist item under a task.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "isDone": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "isDone", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "TimeEntry": {
+      "title": "TimeEntry",
+      "description": "Append-only timer or manual time entry under a task (blocked from client role).",
+      "type": "object",
+      "properties": {
+        "userUid": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "minutes": { "type": "integer" },
+        "mode": { "type": "string", "enum": ["timer", "manual"] },
+        "note": { "type": "string" },
+        "workDate": { "type": "string", "format": "date" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userUid", "userEmail", "minutes", "mode", "workDate", "createdAt"]
+    },
+    "TaskRecurrenceKey": {
+      "title": "TaskRecurrenceKey",
+      "description": "Immutable deterministic lock keyed by seriesId_dueDate preventing duplicate recurring task spawns.",
+      "type": "object",
+      "properties": {
+        "seriesId": { "type": "string" },
+        "dueDate": { "type": "string", "format": "date" },
+        "taskId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seriesId", "dueDate", "taskId", "createdAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Agency employee profile, schedule, emergency contact, teams, and performance notes (blocked from clients).",
+      "type": "object",
+      "properties": {
+        "employeeCode": { "type": "string" },
+        "userUid": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "department": { "type": "string" },
+        "designation": { "type": "string" },
+        "joiningDate": { "type": "string", "format": "date" },
+        "status": { "type": "string", "enum": ["active", "on_leave", "inactive", "archived"] },
+        "managerUid": { "type": "string" },
+        "managerName": { "type": "string" },
+        "scheduleDays": { "type": "array", "items": { "type": "string" } },
+        "scheduleStart": { "type": "string" },
+        "scheduleEnd": { "type": "string" },
+        "emergencyContactName": { "type": "string" },
+        "emergencyContactPhone": { "type": "string" },
+        "teams": { "type": "array", "items": { "type": "string" } },
+        "performanceRating": { "type": "integer" },
+        "performanceNotes": { "type": "string" },
+        "isArchived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeCode", "userUid", "fullName", "email", "joiningDate", "status", "scheduleDays", "scheduleStart", "scheduleEnd", "teams", "performanceRating", "isArchived", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Server-time-only daily check-in/check-out keyed by {userUid}_{YYYY-MM-DD}. Strictly no location tracking.",
+      "type": "object",
+      "properties": {
+        "userUid": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "workDate": { "type": "string", "format": "date" },
+        "checkInAt": { "type": "string", "format": "date-time" },
+        "checkOutAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["checked_in", "checked_out"] },
+        "scheduledStart": { "type": "string" },
+        "isLate": { "type": "boolean" },
+        "workedMinutes": { "type": "integer" },
+        "totalBreakMinutes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userUid", "employeeName", "workDate", "checkInAt", "status", "scheduledStart", "isLate", "workedMinutes", "totalBreakMinutes", "createdAt", "updatedAt"]
+    },
+    "BreakEntry": {
+      "title": "BreakEntry",
+      "description": "Server-time-only break entry under an attendance record.",
+      "type": "object",
+      "properties": {
+        "userUid": { "type": "string" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "breakMinutes": { "type": "integer" }
+      },
+      "required": ["userUid", "startedAt", "breakMinutes"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Leave request with strict no-self-approval rule.",
+      "type": "object",
+      "properties": {
+        "userUid": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "leaveType": { "type": "string", "enum": ["casual", "sick", "earned", "unpaid", "other"] },
+        "startDate": { "type": "string", "format": "date" },
+        "endDate": { "type": "string", "format": "date" },
+        "daysCount": { "type": "integer" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "cancelled"] },
+        "reviewedByUid": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewNote": { "type": "string" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userUid", "employeeName", "leaveType", "startDate", "endDate", "daysCount", "status", "createdAt", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Agency meeting, event, follow-up, payment due date, or deadline.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["meeting", "event", "follow_up", "payment_due", "deadline"] },
+        "startDate": { "type": "string", "format": "date" },
+        "endDate": { "type": "string", "format": "date" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "description": { "type": "string" },
+        "relatedId": { "type": "string" },
+        "clientVisible": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "eventType", "startDate", "endDate", "clientVisible", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Requirement": {
+      "title": "Requirement",
+      "description": "Project requirement submitted by client or staff.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "details": { "type": "string" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "clarification", "accepted", "completed"] },
+        "attachmentUrl": { "type": "string", "format": "uri" },
+        "submittedByUid": { "type": "string" },
+        "submittedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "priority", "status", "submittedByUid", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Client invoice stored in integer paise.",
+      "type": "object",
+      "properties": {
+        "invoiceNumber": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientUserUid": { "type": "string" },
+        "clientName": { "type": "string" },
+        "projectId": { "type": "string" },
+        "projectName": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "sent", "partially_paid", "paid", "overdue", "cancelled"] },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "subtotalPaise": { "type": "integer" },
+        "taxPaise": { "type": "integer" },
+        "totalPaise": { "type": "integer" },
+        "paidPaise": { "type": "integer" },
+        "issueDate": { "type": "string", "format": "date" },
+        "dueDate": { "type": "string", "format": "date" },
+        "notes": { "type": "string" },
+        "pdfUrl": { "type": "string", "format": "uri" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceNumber", "clientId", "clientUserUid", "status", "currency", "subtotalPaise", "taxPaise", "totalPaise", "paidPaise", "issueDate", "dueDate", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PaymentReceipt": {
+      "title": "PaymentReceipt",
+      "description": "Immutable payment and receipt entry linked to an invoice.",
+      "type": "object",
+      "properties": {
+        "receiptNumber": { "type": "string" },
+        "invoiceId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientUserUid": { "type": "string" },
+        "clientName": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "paymentDate": { "type": "string", "format": "date" },
+        "method": { "type": "string", "enum": ["bank_transfer", "upi", "card", "cash", "cheque", "other"] },
+        "reference": { "type": "string" },
+        "notes": { "type": "string" },
+        "receiptUrl": { "type": "string", "format": "uri" },
+        "recordedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["receiptNumber", "invoiceId", "clientId", "clientUserUid", "amountPaise", "currency", "paymentDate", "method", "recordedByUid", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Internal, project, or client messaging room with strict participant and client isolation.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["internal", "project", "client"] },
+        "title": { "type": "string" },
+        "projectId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientUserUid": { "type": "string" },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "lastMessagePreview": { "type": "string" },
+        "lastMessageByUid": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "readByUids": { "type": "array", "items": { "type": "string" } },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "title", "participantUids", "readByUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ConversationMessage": {
+      "title": "ConversationMessage",
+      "description": "Immutable message with optional HTTPS file share and readByUids tracking.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string" },
+        "body": { "type": "string" },
+        "isInternal": { "type": "boolean" },
+        "attachmentTitle": { "type": "string" },
+        "attachmentUrl": { "type": "string", "format": "uri" },
+        "readByUids": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "body", "isInternal", "readByUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Invite-only user accounts, roles, and active/suspended lifecycle status."
+    },
+    "/users/{userId}/ai_sessions/{sessionId}": {
+      "schema": { "$ref": "AiSession" },
+      "description": "Private high-thinking AI Advisor sessions owned exclusively by {userId}."
+    },
+    "/invitations/{inviteId}": {
+      "schema": { "$ref": "UserInvitation" },
+      "description": "Single-use email invitations keyed by SHA-256 hex digest of normalized email."
+    },
+    "/agency_settings/{settingsId}": {
+      "description": "Role-segregated single-agency settings documents: general, finance, and security."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "Immutable security and configuration audit log."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "Lead" },
+      "description": "Agency leads; employees can only access records where assigneeUid matches their UID."
+    },
+    "/leads/{leadId}/activities/{activityId}": {
+      "schema": { "$ref": "CrmActivity" },
+      "description": "Append-only lead activity timeline."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "Client" },
+      "description": "Agency clients; employees can only access records where accountManagerUid matches their UID."
+    },
+    "/clients/{clientId}/activities/{activityId}": {
+      "schema": { "$ref": "CrmActivity" },
+      "description": "Append-only client activity timeline."
+    },
+    "/clients/{clientId}/documents/{docId}": {
+      "schema": { "$ref": "ClientDocument" },
+      "description": "Client document links and metadata."
+    },
+    "/client_keys/{keyId}": {
+      "schema": { "$ref": "ClientKey" },
+      "description": "Transactional email/phone deduplication keys."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "Counter" },
+      "description": "Monotonic client_code and project_code counters."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "Project" },
+      "description": "Agency projects scoped by role, managerUid, teamMemberUids, and clientUserUid."
+    },
+    "/projects/{projectId}/finance/budget": {
+      "schema": { "$ref": "ProjectBudget" },
+      "description": "Segregated project budget; blocked from employees, team leaders, and clients."
+    },
+    "/projects/{projectId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "Milestone" },
+      "description": "Project milestones with client visibility."
+    },
+    "/projects/{projectId}/deliverables/{deliverableId}": {
+      "schema": { "$ref": "Deliverable" },
+      "description": "Deliverables tracked for review and approval."
+    },
+    "/projects/{projectId}/approvals/{approvalId}": {
+      "schema": { "$ref": "ApprovalRecord" },
+      "description": "Immutable deliverable approval records."
+    },
+    "/projects/{projectId}/discussions/{commentId}": {
+      "schema": { "$ref": "DiscussionComment" },
+      "description": "Append-only discussion thread with internal-only filtering for clients."
+    },
+    "/projects/{projectId}/attachments/{docId}": {
+      "schema": { "$ref": "ClientDocument" },
+      "description": "Project attachment links (binary storage requires private GCS)."
+    },
+    "/projects/{projectId}/activities/{activityId}": {
+      "schema": { "$ref": "CrmActivity" },
+      "description": "Immutable project activity and status change history."
+    },
+    "/task_recurrence_keys/{keyId}": {
+      "schema": { "$ref": "TaskRecurrenceKey" },
+      "description": "Immutable recurrence deduplication locks."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "Task" },
+      "description": "Agency tasks scoped by role, assignees, team leader, and client-visible flag."
+    },
+    "/tasks/{taskId}/checklist/{itemId}": {
+      "schema": { "$ref": "TaskChecklistItem" },
+      "description": "Task checklist items."
+    },
+    "/tasks/{taskId}/files/{fileId}": {
+      "schema": { "$ref": "ClientDocument" },
+      "description": "Task HTTPS file links (binary GCS upload not configured)."
+    },
+    "/tasks/{taskId}/comments/{commentId}": {
+      "schema": { "$ref": "DiscussionComment" },
+      "description": "Append-only task comments with internal-only filtering for clients."
+    },
+    "/tasks/{taskId}/time_entries/{entryId}": {
+      "schema": { "$ref": "TimeEntry" },
+      "description": "Append-only timer/manual time entries hidden from clients."
+    },
+    "/employees/{empId}": {
+      "schema": { "$ref": "Employee" },
+      "description": "Employee HR directory (clients denied)."
+    },
+    "/employees/{empId}/documents/{docId}": {
+      "schema": { "$ref": "ClientDocument" },
+      "description": "Employee document HTTPS metadata links."
+    },
+    "/attendance/{attId}": {
+      "schema": { "$ref": "AttendanceRecord" },
+      "description": "Server-time-only daily check-in/out keyed by {userUid}_{YYYY-MM-DD}; no location tracking."
+    },
+    "/attendance/{attId}/breaks/{breakId}": {
+      "schema": { "$ref": "BreakEntry" },
+      "description": "Server-time-only break entries."
+    },
+    "/leave_requests/{leaveId}": {
+      "schema": { "$ref": "LeaveRequest" },
+      "description": "Leave requests with no-self-approval enforcement."
+    },
+    "/calendar_events/{eventId}": {
+      "schema": { "$ref": "CalendarEvent" },
+      "description": "Meetings, events, follow-ups, deadlines, and payment due dates."
+    },
+    "/projects/{projectId}/requirements/{reqId}": {
+      "schema": { "$ref": "Requirement" },
+      "description": "Client requirements submitted on own project."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "Invoice" },
+      "description": "Invoices in integer paise; clients read only own non-draft invoices."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "PaymentReceipt" },
+      "description": "Immutable payment and receipt records; clients read only own records."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "Conversation" },
+      "description": "Internal, project, and client conversation rooms."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "ConversationMessage" },
+      "description": "Conversation messages with HTTPS file links and readByUids tracking."
+    }
+  }
+}

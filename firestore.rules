@@ -1,0 +1,1718 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Shared Hardened Helper Functions
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             'email' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSelf(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedBootstrapOwner() {
+      return hasVerifiedEmail() && request.auth.token.email == 'rishuguptaji876@gmail.com';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function isActiveUser(uid) {
+      return isSignedIn() &&
+             exists(userDocPath(uid)) &&
+             get(userDocPath(uid)).data.status == 'active';
+    }
+
+    function userRole(uid) {
+      return get(userDocPath(uid)).data.role;
+    }
+
+    function isOwner() {
+      return isVerifiedBootstrapOwner() ||
+             (isActiveUser(request.auth.uid) && userRole(request.auth.uid) == 'owner');
+    }
+
+    function isActiveAdmin() {
+      return isActiveUser(request.auth.uid) && userRole(request.auth.uid) == 'administrator';
+    }
+
+    function isActiveAccountant() {
+      return isActiveUser(request.auth.uid) && userRole(request.auth.uid) == 'accountant';
+    }
+
+    function isActiveEmployee() {
+      return isActiveUser(request.auth.uid) && userRole(request.auth.uid) == 'employee';
+    }
+
+    function isActivePm() {
+      return isActiveUser(request.auth.uid) && userRole(request.auth.uid) == 'project_manager';
+    }
+
+    function isActiveRoleIn(roles) {
+      return isSignedIn() &&
+             exists(userDocPath(request.auth.uid)) &&
+             get(userDocPath(request.auth.uid)).data.status == 'active' &&
+             get(userDocPath(request.auth.uid)).data.role in roles;
+    }
+
+    function isOwnerOrAdmin() {
+      return isVerifiedBootstrapOwner() || isActiveRoleIn(['owner', 'administrator']);
+    }
+
+    function isValidRole(role) {
+      return role in [
+        'owner', 'administrator', 'project_manager',
+        'team_leader', 'employee', 'accountant', 'client'
+      ];
+    }
+
+    function isValidStatus(status) {
+      return status in ['invited', 'active', 'suspended'];
+    }
+
+    function isValidLocale(locale) {
+      return locale in ['en', 'hi'];
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidSafeUrl(url) {
+      return url is string && (
+        url == '' ||
+        (url.size() <= 512 && url.matches('^https://[^\\s]+$'))
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.preferredLocale is string && isValidLocale(data.preferredLocale) &&
+             data.role is string && isValidRole(data.role) &&
+             data.status is string && isValidStatus(data.status) &&
+             (!('inviteId' in data) || (data.inviteId is string && data.inviteId.size() <= 128)) &&
+             (!('invitedByUid' in data) || (data.invitedByUid is string && data.invitedByUid.size() <= 128)) &&
+             (!('deactivatedAt' in data) || data.deactivatedAt == null || isValidTimestamp(data.deactivatedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvitation(data) {
+      return data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.role is string && isValidRole(data.role) &&
+             data.status is string && data.status in ['pending', 'accepted', 'revoked'] &&
+             data.invitedByUid is string && isValidId(data.invitedByUid) &&
+             data.invitedByEmail is string && data.invitedByEmail.size() >= 3 && data.invitedByEmail.size() <= 254 &&
+             (!('acceptedByUid' in data) || (data.acceptedByUid is string && isValidId(data.acceptedByUid))) &&
+             (!('acceptedAt' in data) || isValidTimestamp(data.acceptedAt)) &&
+             data.expiresAt is timestamp &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAiSession(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 4000 &&
+             data.response is string && data.response.size() >= 1 && data.response.size() <= 32000 &&
+             data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 80 &&
+             data.thinkingLevel is string && data.thinkingLevel in ['HIGH', 'LOW', 'MINIMAL'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGeneralSettings(data) {
+      return data.agencyName is string && data.agencyName.size() >= 1 && data.agencyName.size() <= 120 &&
+             (!('logoUrl' in data) || isValidSafeUrl(data.logoUrl)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 400)) &&
+             (!('stateName' in data) || (data.stateName is string && data.stateName.size() <= 80)) &&
+             data.stateCode is string && data.stateCode.size() == 2 &&
+             (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 254)) &&
+             (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 32)) &&
+             (!('website' in data) || isValidSafeUrl(data.website)) &&
+             data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64 &&
+             data.defaultLanguage is string && isValidLocale(data.defaultLanguage) &&
+             data.workingDays is list && data.workingDays.size() >= 1 && data.workingDays.size() <= 7 &&
+             data.workStartTime is string && data.workStartTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+             data.workEndTime is string && data.workEndTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+             (!('updatedByUid' in data) || (data.updatedByUid is string && isValidId(data.updatedByUid))) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFinanceSettings(data) {
+      return data.currency is string && data.currency in ['INR', 'USD', 'EUR', 'GBP'] &&
+             (!('gstin' in data) || (data.gstin is string && data.gstin.size() <= 20)) &&
+             data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 12 &&
+             data.fiscalYearStartMonth is int && data.fiscalYearStartMonth >= 1 && data.fiscalYearStartMonth <= 12 &&
+             data.defaultGstRateBps is int && data.defaultGstRateBps >= 0 && data.defaultGstRateBps <= 10000 &&
+             data.paymentTermsDays is int && data.paymentTermsDays >= 0 && data.paymentTermsDays <= 365 &&
+             (!('bankDetailsNote' in data) || (data.bankDetailsNote is string && data.bankDetailsNote.size() <= 500)) &&
+             (!('updatedByUid' in data) || (data.updatedByUid is string && isValidId(data.updatedByUid))) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSecuritySettings(data) {
+      return data.sessionTimeoutMinutes is int && data.sessionTimeoutMinutes >= 5 && data.sessionTimeoutMinutes <= 1440 &&
+             data.requireMfaForAdmins is bool &&
+             data.passwordMinLength is int && data.passwordMinLength >= 8 && data.passwordMinLength <= 64 &&
+             data.inviteExpiryDays is int && data.inviteExpiryDays >= 1 && data.inviteExpiryDays <= 30 &&
+             data.enforceVerifiedEmail is bool &&
+             (!('updatedByUid' in data) || (data.updatedByUid is string && isValidId(data.updatedByUid))) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && isValidId(data.actorUid) &&
+             data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 254 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+             data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 60 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidLeadStage(stage) {
+      return stage in ['new', 'contacted', 'qualified', 'proposal_sent', 'negotiation', 'won', 'lost'];
+    }
+
+    function isValidLead(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             (!('company' in data) || (data.company is string && data.company.size() <= 120)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+             (!('source' in data) || (data.source is string && data.source.size() <= 60)) &&
+             (!('service' in data) || (data['service'] is string && data['service'].size() <= 100)) &&
+             data.estimatedValuePaise is int && data.estimatedValuePaise >= 0 &&
+             (!('assigneeUid' in data) || (data.assigneeUid is string && data.assigneeUid.size() <= 128)) &&
+             (!('assigneeName' in data) || (data.assigneeName is string && data.assigneeName.size() <= 120)) &&
+             (!('followUpDate' in data) || (data.followUpDate is string && data.followUpDate.size() <= 32)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 4000)) &&
+             data.stage is string && isValidLeadStage(data.stage) &&
+             (!('lostReason' in data) || (data.lostReason is string && data.lostReason.size() <= 500)) &&
+             (data.stage != 'lost' || ('lostReason' in data && data.lostReason is string && data.lostReason.size() >= 1)) &&
+             (!('convertedClientId' in data) || (data.convertedClientId is string && data.convertedClientId.size() <= 128)) &&
+             (!('convertedAt' in data) || data.convertedAt == null || isValidTimestamp(data.convertedAt)) &&
+             data.isArchived is bool &&
+             (!('archivedAt' in data) || data.archivedAt == null || isValidTimestamp(data.archivedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClient(data) {
+      return data.clientCode is string && data.clientCode.size() >= 1 && data.clientCode.size() <= 32 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             (!('company' in data) || (data.company is string && data.company.size() <= 120)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 400)) &&
+             (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+             (!('gstin' in data) || (data.gstin is string && data.gstin.size() <= 20)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 60)) &&
+             (!('accountManagerUid' in data) || (data.accountManagerUid is string && data.accountManagerUid.size() <= 128)) &&
+             (!('accountManagerName' in data) || (data.accountManagerName is string && data.accountManagerName.size() <= 120)) &&
+             (!('clientUserUid' in data) || (data.clientUserUid is string && (data.clientUserUid == '' || isValidId(data.clientUserUid)))) &&
+             data.status is string && data.status in ['active', 'inactive', 'archived'] &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 4000)) &&
+             (!('sourceLeadId' in data) || (data.sourceLeadId is string && data.sourceLeadId.size() <= 128)) &&
+             data.isArchived is bool &&
+             (!('archivedAt' in data) || data.archivedAt == null || isValidTimestamp(data.archivedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActivity(data) {
+      return data.actorUid is string && isValidId(data.actorUid) &&
+             data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 254 &&
+             data.type is string && data.type.size() >= 1 && data.type.size() <= 60 &&
+             data.note is string && data.note.size() >= 1 && data.note.size() <= 1000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidClientDocMeta(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             isValidSafeUrl(data.url) && data.url.size() >= 8 &&
+             data.uploadedByUid is string && isValidId(data.uploadedByUid) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function canReadLead(leadData) {
+      return isVerifiedBootstrapOwner() ||
+             isActiveRoleIn(['owner', 'administrator', 'project_manager']) ||
+             (isActiveRoleIn(['employee']) && 'assigneeUid' in leadData && leadData.assigneeUid == request.auth.uid);
+    }
+
+    function canReadClient(clientData) {
+      return isVerifiedBootstrapOwner() ||
+             isActiveRoleIn(['owner', 'administrator', 'project_manager', 'accountant']) ||
+             (isActiveRoleIn(['employee']) && 'accountManagerUid' in clientData && clientData.accountManagerUid == request.auth.uid) ||
+             (isActiveRoleIn(['client']) && 'clientUserUid' in clientData && clientData.clientUserUid == request.auth.uid);
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isValidProjectStatus(status) {
+      return status in ['planning', 'not_started', 'in_progress', 'on_hold', 'in_review', 'completed', 'cancelled'];
+    }
+
+    function isValidProjectPriority(priority) {
+      return priority in ['low', 'medium', 'high', 'urgent'];
+    }
+
+    function isValidProject(data) {
+      return data.projectCode is string && data.projectCode.size() >= 1 && data.projectCode.size() <= 32 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+             (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128)) &&
+             (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 140)) &&
+             (!('clientUserUid' in data) || (data.clientUserUid is string && data.clientUserUid.size() <= 128)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 60)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 4000)) &&
+             (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128)) &&
+             (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 120)) &&
+             data.teamMemberUids is list && data.teamMemberUids.size() <= 50 &&
+             (!('teamMemberNames' in data) || (data.teamMemberNames is list && data.teamMemberNames.size() <= 50)) &&
+             isValidIsoDate(data.startDate) &&
+             isValidIsoDate(data.deadline) &&
+             data.deadline >= data.startDate &&
+             isValidProjectPriority(data.priority) &&
+             isValidProjectStatus(data.status) &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.isArchived is bool &&
+             (!('archivedAt' in data) || data.archivedAt == null || isValidTimestamp(data.archivedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             !('budgetPaise' in data) &&
+             !('spentPaise' in data);
+    }
+
+    function isValidProjectBudget(data) {
+      return data.budgetPaise is int && data.budgetPaise >= 0 &&
+             data.spentPaise is int && data.spentPaise >= 0 &&
+             data.currency is string && data.currency in ['INR', 'USD', 'EUR', 'GBP'] &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMilestone(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+             isValidIsoDate(data.dueDate) &&
+             data.status in ['pending', 'in_progress', 'completed', 'blocked'] &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.clientVisible is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeliverable(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+             (!('milestoneId' in data) || (data.milestoneId is string && data.milestoneId.size() <= 128)) &&
+             (!('url' in data) || isValidSafeUrl(data.url)) &&
+             data.status in ['draft', 'submitted', 'approved', 'changes_requested'] &&
+             (!('dueDate' in data) || data.dueDate == '' || isValidIsoDate(data.dueDate)) &&
+             data.clientVisible is bool &&
+             data.createdByUid is string && isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidApproval(data) {
+      return data.deliverableId is string && isValidId(data.deliverableId) &&
+             data.deliverableTitle is string && data.deliverableTitle.size() >= 1 && data.deliverableTitle.size() <= 160 &&
+             data.decision in ['approved', 'changes_requested'] &&
+             (!('comment' in data) || (data.comment is string && data.comment.size() <= 1000)) &&
+             data.decidedByUid is string && isValidId(data.decidedByUid) &&
+             data.decidedByEmail is string && data.decidedByEmail.size() >= 3 && data.decidedByEmail.size() <= 254 &&
+             data.decidedByRole is string && isValidRole(data.decidedByRole) &&
+             isValidTimestamp(data.decidedAt);
+    }
+
+    function isValidDiscussion(data) {
+      return data.authorUid is string && isValidId(data.authorUid) &&
+             data.authorEmail is string && data.authorEmail.size() >= 3 && data.authorEmail.size() <= 254 &&
+             data.authorRole is string && isValidRole(data.authorRole) &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+             data.isInternal is bool &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function canReadProject(p) {
+      return isVerifiedBootstrapOwner() ||
+             isActiveRoleIn(['owner', 'administrator', 'accountant']) ||
+             (isActiveRoleIn(['project_manager']) && 'managerUid' in p && p.managerUid == request.auth.uid) ||
+             (isActiveRoleIn(['team_leader', 'employee']) && request.auth.uid in p.teamMemberUids) ||
+             (isActiveRoleIn(['client']) && 'clientUserUid' in p && p.clientUserUid == request.auth.uid);
+    }
+
+    function canManageProject(p) {
+      return isOwnerOrAdmin() ||
+             (isActiveRoleIn(['project_manager']) && 'managerUid' in p && p.managerUid == request.auth.uid);
+    }
+
+    function canReadProjectBudget(projectId) {
+      return isVerifiedBootstrapOwner() ||
+             isActiveRoleIn(['owner', 'administrator', 'accountant']) ||
+             (isActiveRoleIn(['project_manager']) &&
+              exists(/databases/$(database)/documents/projects/$(projectId)) &&
+              get(/databases/$(database)/documents/projects/$(projectId)).data.managerUid == request.auth.uid);
+    }
+
+    function canWriteProjectBudget() {
+      return isVerifiedBootstrapOwner() ||
+             isActiveRoleIn(['owner', 'administrator', 'accountant']);
+    }
+
+    function canLogProjectStatusActivity() {
+      return isOwnerOrAdmin() || isActiveRoleIn(['project_manager']);
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 4: Task helpers
+    // ------------------------------------------------------------------
+    function isValidTaskStatus(status) {
+      return status in ['to_do', 'in_progress', 'in_review', 'revision_required', 'completed', 'cancelled'];
+    }
+
+    function isValidTaskRecurrence(rule) {
+      return rule in ['none', 'daily', 'weekly', 'monthly'];
+    }
+
+    function isValidTask(data) {
+      return data.taskCode is string && data.taskCode.size() >= 1 && data.taskCode.size() <= 32 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128)) &&
+             (!('projectName' in data) || (data.projectName is string && data.projectName.size() <= 140)) &&
+             (!('clientUserUid' in data) || (data.clientUserUid is string && data.clientUserUid.size() <= 128)) &&
+             data.assigneeUids is list && data.assigneeUids.size() <= 30 &&
+             (!('assigneeNames' in data) || (data.assigneeNames is list && data.assigneeNames.size() <= 30)) &&
+             (!('teamLeaderUid' in data) || (data.teamLeaderUid is string && data.teamLeaderUid.size() <= 128)) &&
+             (!('teamLeaderName' in data) || (data.teamLeaderName is string && data.teamLeaderName.size() <= 120)) &&
+             isValidProjectPriority(data.priority) &&
+             isValidTaskStatus(data.status) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 4000)) &&
+             isValidIsoDate(data.deadline) &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.clientVisible is bool &&
+             isValidTaskRecurrence(data.recurrenceRule) &&
+             (!('recurrenceSeriesId' in data) || (data.recurrenceSeriesId is string && data.recurrenceSeriesId.size() <= 128)) &&
+             (!('occurrenceKey' in data) || (data.occurrenceKey is string && data.occurrenceKey.size() <= 160)) &&
+             (!('nextOccurrenceCreated' in data) || data.nextOccurrenceCreated is bool) &&
+             (!('activeTimerStartedAt' in data) || data.activeTimerStartedAt == null || isValidTimestamp(data.activeTimerStartedAt)) &&
+             (!('activeTimerByUid' in data) || (data.activeTimerByUid is string && data.activeTimerByUid.size() <= 128)) &&
+             data.totalMinutesLogged is int && data.totalMinutesLogged >= 0 &&
+             (!('completedAt' in data) || data.completedAt == null || isValidTimestamp(data.completedAt)) &&
+             (!('completedByUid' in data) || (data.completedByUid is string && data.completedByUid.size() <= 128)) &&
+             data.isArchived is bool &&
+             (!('archivedAt' in data) || data.archivedAt == null || isValidTimestamp(data.archivedAt)) &&
+             data.createdByUid is string && isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function canReadTask(t) {
+      return isVerifiedBootstrapOwner() ||
+             isActiveRoleIn(['owner', 'administrator', 'project_manager']) ||
+             (isActiveRoleIn(['team_leader']) &&
+              (('teamLeaderUid' in t && t.teamLeaderUid == request.auth.uid) ||
+               request.auth.uid in t.assigneeUids)) ||
+             (isActiveRoleIn(['employee', 'accountant']) && request.auth.uid in t.assigneeUids) ||
+             (isActiveRoleIn(['client']) &&
+              t.clientVisible == true &&
+              'clientUserUid' in t &&
+              t.clientUserUid == request.auth.uid);
+    }
+
+    function canReviewWithRole(role, t) {
+      return role in ['owner', 'administrator', 'project_manager'] ||
+             (role == 'team_leader' && 'teamLeaderUid' in t && t.teamLeaderUid == request.auth.uid);
+    }
+
+    function canReviewTask(t) {
+      return isVerifiedBootstrapOwner() ||
+             (isActiveUser(request.auth.uid) && canReviewWithRole(userRole(request.auth.uid), t));
+    }
+
+    function canUpdateTaskWithRole(role, oldT, newT) {
+      return (canReviewWithRole(role, oldT) &&
+              (role in ['owner', 'administrator', 'project_manager'] ||
+               (newT.isArchived == oldT.isArchived &&
+                newT.teamLeaderUid == oldT.teamLeaderUid))) ||
+             (role in ['employee', 'accountant'] &&
+              request.auth.uid in oldT.assigneeUids &&
+              !(oldT.status in ['completed', 'cancelled']) &&
+              newT.status in ['to_do', 'in_progress', 'in_review'] &&
+              !(oldT.status == 'in_review' && newT.status != 'in_review') &&
+              newT.diff(oldT).affectedKeys().hasOnly([
+                'status', 'progressPercent', 'activeTimerStartedAt',
+                'activeTimerByUid', 'totalMinutesLogged', 'updatedAt'
+              ]));
+    }
+
+    function isValidChecklistItem(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.isDone is bool &&
+             data.createdByUid is string && isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTimeEntry(data) {
+      return data.userUid is string && isValidId(data.userUid) &&
+             data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 254 &&
+             data.minutes is int && data.minutes >= 1 && data.minutes <= 1440 &&
+             data.mode in ['timer', 'manual'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 500)) &&
+             isValidIsoDate(data.workDate) &&
+             (!('startedAt' in data) || data.startedAt == null || isValidTimestamp(data.startedAt)) &&
+             (!('endedAt' in data) || data.endedAt == null || isValidTimestamp(data.endedAt)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 5: HR, Attendance (server-time only, no location), Leave, Calendar
+    // ------------------------------------------------------------------
+    function isValidEmployee(data) {
+      return data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 32 &&
+             data.userUid is string && (data.userUid == '' || isValidId(data.userUid)) &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+             (!('photoUrl' in data) || isValidSafeUrl(data.photoUrl)) &&
+             (!('department' in data) || (data.department is string && data.department.size() <= 80)) &&
+             (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
+             isValidIsoDate(data.joiningDate) &&
+             data.status in ['active', 'on_leave', 'inactive', 'archived'] &&
+             (!('managerUid' in data) || (data.managerUid is string && data.managerUid.size() <= 128)) &&
+             (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 120)) &&
+             data.scheduleDays is list && data.scheduleDays.size() >= 1 && data.scheduleDays.size() <= 7 &&
+             data.scheduleStart is string && data.scheduleStart.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+             data.scheduleEnd is string && data.scheduleEnd.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+             (!('emergencyContactName' in data) || (data.emergencyContactName is string && data.emergencyContactName.size() <= 120)) &&
+             (!('emergencyContactPhone' in data) || (data.emergencyContactPhone is string && data.emergencyContactPhone.size() <= 32)) &&
+             data.teams is list && data.teams.size() <= 20 &&
+             data.performanceRating is int && data.performanceRating >= 0 && data.performanceRating <= 5 &&
+             (!('performanceNotes' in data) || (data.performanceNotes is string && data.performanceNotes.size() <= 1000)) &&
+             data.isArchived is bool &&
+             (!('archivedAt' in data) || data.archivedAt == null || isValidTimestamp(data.archivedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function hasNoLocationFields(data) {
+      return !('lat' in data) &&
+             !('lng' in data) &&
+             !('latitude' in data) &&
+             !('longitude' in data) &&
+             !('location' in data) &&
+             !('gps' in data);
+    }
+
+    function isValidAttendance(data) {
+      return data.userUid is string && isValidId(data.userUid) &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+             isValidIsoDate(data.workDate) &&
+             data.status in ['checked_in', 'checked_out'] &&
+             data.scheduledStart is string && data.scheduledStart.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+             data.isLate is bool &&
+             data.workedMinutes is int && data.workedMinutes >= 0 && data.workedMinutes <= 1440 &&
+             data.totalBreakMinutes is int && data.totalBreakMinutes >= 0 && data.totalBreakMinutes <= 1440 &&
+             data.checkInAt is timestamp &&
+             (!('checkOutAt' in data) || data.checkOutAt == null || data.checkOutAt is timestamp) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             hasNoLocationFields(data);
+    }
+
+    function isValidLeaveRequest(data) {
+      return data.userUid is string && isValidId(data.userUid) &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+             data.leaveType in ['casual', 'sick', 'earned', 'unpaid', 'other'] &&
+             isValidIsoDate(data.startDate) &&
+             isValidIsoDate(data.endDate) &&
+             data.endDate >= data.startDate &&
+             data.daysCount is int && data.daysCount >= 1 && data.daysCount <= 365 &&
+             (!('reason' in data) || (data.reason is string && data.reason.size() <= 1000)) &&
+             data.status in ['pending', 'approved', 'rejected', 'cancelled'] &&
+             (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+             (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 120)) &&
+             (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 500)) &&
+             (!('reviewedAt' in data) || data.reviewedAt == null || isValidTimestamp(data.reviewedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.eventType in ['meeting', 'event', 'follow_up', 'payment_due', 'deadline'] &&
+             isValidIsoDate(data.startDate) &&
+             isValidIsoDate(data.endDate) &&
+             data.endDate >= data.startDate &&
+             (!('startTime' in data) || data.startTime == '' || data.startTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')) &&
+             (!('endTime' in data) || data.endTime == '' || data.endTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+             (!('relatedId' in data) || (data.relatedId is string && data.relatedId.size() <= 128)) &&
+             data.clientVisible is bool &&
+             data.createdByUid is string && isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRequirement(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             (!('details' in data) || (data.details is string && data.details.size() <= 3000)) &&
+             data.priority in ['low', 'medium', 'high', 'urgent'] &&
+             data.status in ['open', 'in_progress', 'clarification', 'accepted', 'completed'] &&
+             (!('attachmentUrl' in data) || isValidSafeUrl(data.attachmentUrl)) &&
+             data.submittedByUid is string && isValidId(data.submittedByUid) &&
+             (!('submittedByEmail' in data) || (data.submittedByEmail is string && data.submittedByEmail.size() <= 254)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvoice(data) {
+      return data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 32 &&
+             data.clientId is string && isValidId(data.clientId) &&
+             data.clientUserUid is string && (data.clientUserUid == '' || isValidId(data.clientUserUid)) &&
+             (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 140)) &&
+             (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128)) &&
+             (!('projectName' in data) || (data.projectName is string && data.projectName.size() <= 140)) &&
+             data.status in ['draft', 'sent', 'partially_paid', 'paid', 'overdue', 'cancelled'] &&
+             data.currency in ['INR', 'USD', 'EUR', 'GBP'] &&
+             data.subtotalPaise is int && data.subtotalPaise >= 0 &&
+             data.taxPaise is int && data.taxPaise >= 0 &&
+             data.totalPaise is int && data.totalPaise == data.subtotalPaise + data.taxPaise &&
+             data.paidPaise is int && data.paidPaise >= 0 && data.paidPaise <= data.totalPaise &&
+             isValidIsoDate(data.issueDate) &&
+             isValidIsoDate(data.dueDate) &&
+             data.dueDate >= data.issueDate &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000)) &&
+             (!('pdfUrl' in data) || isValidSafeUrl(data.pdfUrl)) &&
+             data.createdByUid is string && isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPayment(data) {
+      return data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 32 &&
+             data.invoiceId is string && isValidId(data.invoiceId) &&
+             (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 32)) &&
+             data.clientId is string && isValidId(data.clientId) &&
+             data.clientUserUid is string && (data.clientUserUid == '' || isValidId(data.clientUserUid)) &&
+             (!('clientName' in data) || (data.clientName is string && data.clientName.size() <= 140)) &&
+             data.amountPaise is int && data.amountPaise > 0 &&
+             data.currency in ['INR', 'USD', 'EUR', 'GBP'] &&
+             isValidIsoDate(data.paymentDate) &&
+             data.method in ['bank_transfer', 'upi', 'card', 'cash', 'cheque', 'other'] &&
+             (!('reference' in data) || (data.reference is string && data.reference.size() <= 120)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             (!('receiptUrl' in data) || isValidSafeUrl(data.receiptUrl)) &&
+             data.recordedByUid is string && isValidId(data.recordedByUid) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidConversation(data) {
+      return data.kind in ['internal', 'project', 'client'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             (!('projectId' in data) || (data.projectId is string && data.projectId.size() <= 128)) &&
+             (!('clientId' in data) || (data.clientId is string && data.clientId.size() <= 128)) &&
+             (!('clientUserUid' in data) || (data.clientUserUid is string && (data.clientUserUid == '' || isValidId(data.clientUserUid)))) &&
+             data.participantUids is list && data.participantUids.size() >= 1 && data.participantUids.size() <= 50 &&
+             (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240)) &&
+             (!('lastMessageByUid' in data) || (data.lastMessageByUid is string && data.lastMessageByUid.size() <= 128)) &&
+             (!('lastMessageAt' in data) || data.lastMessageAt == null || isValidTimestamp(data.lastMessageAt)) &&
+             data.readByUids is list && data.readByUids.size() <= 50 &&
+             data.createdByUid is string && isValidId(data.createdByUid) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function canReadConversationWithRole(role, conv) {
+      return role in ['owner', 'administrator', 'project_manager'] ||
+             (role in ['team_leader', 'employee', 'accountant'] &&
+              (conv.kind == 'internal' || request.auth.uid in conv.participantUids)) ||
+             (role == 'client' &&
+              conv.kind in ['project', 'client'] &&
+              'clientUserUid' in conv &&
+              conv.clientUserUid == request.auth.uid &&
+              request.auth.uid in conv.participantUids);
+    }
+
+    function canReadConversation(conv) {
+      return isVerifiedBootstrapOwner() ||
+             (isActiveUser(request.auth.uid) && canReadConversationWithRole(userRole(request.auth.uid), conv));
+    }
+
+    function isValidConversationMessage(data) {
+      return data.senderUid is string && isValidId(data.senderUid) &&
+             (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120)) &&
+             (!('senderRole' in data) || (data.senderRole is string && data.senderRole.size() <= 40)) &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 4000 &&
+             data.isInternal is bool &&
+             (!('attachmentTitle' in data) || (data.attachmentTitle is string && data.attachmentTitle.size() <= 160)) &&
+             (!('attachmentUrl' in data) || isValidSafeUrl(data.attachmentUrl)) &&
+             data.readByUids is list && data.readByUids.size() <= 50 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function canClaimPendingInvite(data) {
+      return hasVerifiedEmail() &&
+             'inviteId' in data &&
+             data.inviteId is string &&
+             isValidId(data.inviteId) &&
+             exists(/databases/$(database)/documents/invitations/$(data.inviteId)) &&
+             get(/databases/$(database)/documents/invitations/$(data.inviteId)).data.status == 'pending' &&
+             get(/databases/$(database)/documents/invitations/$(data.inviteId)).data.email == request.auth.token.email &&
+             get(/databases/$(database)/documents/invitations/$(data.inviteId)).data.role == data.role &&
+             get(/databases/$(database)/documents/invitations/$(data.inviteId)).data.role != 'owner' &&
+             get(/databases/$(database)/documents/invitations/$(data.inviteId)).data.expiresAt > request.time &&
+             data.email == request.auth.token.email &&
+             data.status == 'active';
+    }
+
+    // ------------------------------------------------------------------
+    // /users/{userId}
+    // ------------------------------------------------------------------
+    match /users/{userId} {
+      // Self may read own record (even if suspended, so client immediately displays Deactivated state).
+      allow get: if isSignedIn() && isValidId(userId) && (isSelf(userId) || isOwnerOrAdmin());
+      allow list: if isOwnerOrAdmin();
+
+      // Create:
+      //  1. Verified bootstrap owner creating own active owner profile.
+      //  2. Owner creating any account.
+      //  3. Active Admin creating non-owner accounts.
+      //  4. Verified invited user claiming their own non-expired pending invitation.
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'email', 'displayName', 'preferredLocale', 'role', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'preferredLocale', 'role', 'status', 'inviteId', 'invitedByUid', 'deactivatedAt', 'createdAt', 'updatedAt']) &&
+                       incoming().userId == userId &&
+                       isValidUserProfile(incoming()) &&
+                       (
+                         (isVerifiedBootstrapOwner() && isSelf(userId) && incoming().role == 'owner' && incoming().status == 'active' && incoming().email == request.auth.token.email) ||
+                         isOwner() ||
+                         (isActiveAdmin() && incoming().role != 'owner') ||
+                         (isSelf(userId) && canClaimPendingInvite(incoming()))
+                       );
+
+      // Update:
+      //  - Owner can manage any non-self role/status (prevents self-lockout from Owner role).
+      //  - Active Admin can manage non-owner accounts only (cannot modify Owner or assign Owner role).
+      //  - Active self can update ONLY displayName, preferredLocale, and updatedAt.
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().email == existing().email &&
+                       (
+                         (isOwner() &&
+                          (!isSelf(userId) || (incoming().role == existing().role && incoming().status == existing().status)) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLocale', 'role', 'status', 'deactivatedAt', 'updatedAt'])) ||
+                         (isActiveAdmin() &&
+                          existing().role != 'owner' &&
+                          incoming().role != 'owner' &&
+                          (!isSelf(userId) || (incoming().role == existing().role && incoming().status == existing().status)) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLocale', 'role', 'status', 'deactivatedAt', 'updatedAt'])) ||
+                         (isSelf(userId) &&
+                          existing().status == 'active' &&
+                          incoming().role == existing().role &&
+                          incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLocale', 'updatedAt']))
+                       );
+
+      // Soft deactivation only; hard delete forbidden except Owner deleting non-self accounts if ever required.
+      allow delete: if isOwner() && isValidId(userId) && !isSelf(userId);
+
+      // ----------------------------------------------------------------
+      // /users/{userId}/ai_sessions/{sessionId}
+      // Strictly isolated AND blocked immediately when user is deactivated.
+      // ----------------------------------------------------------------
+      match /ai_sessions/{sessionId} {
+        allow get: if isSelf(userId) && isActiveUser(userId) && isValidId(userId) && isValidId(sessionId);
+        allow list: if isSelf(userId) && isActiveUser(userId);
+
+        allow create: if isSelf(userId) &&
+                         isActiveUser(userId) &&
+                         isValidId(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().keys().hasAll(['userId', 'prompt', 'response', 'modelName', 'thinkingLevel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'prompt', 'response', 'modelName', 'thinkingLevel', 'createdAt', 'updatedAt']) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidAiSession(incoming());
+
+        allow update: if isSelf(userId) &&
+                         isActiveUser(userId) &&
+                         isValidId(userId) &&
+                         isValidId(sessionId) &&
+                         isValidAiSession(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['prompt', 'response', 'modelName', 'thinkingLevel', 'updatedAt']);
+
+        allow delete: if isSelf(userId) && isActiveUser(userId) && isValidId(userId) && isValidId(sessionId);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /invitations/{inviteId}
+    // Single-use invite records keyed by lowercase SHA-256 hex digest of email.
+    // ------------------------------------------------------------------
+    match /invitations/{inviteId} {
+      allow get: if isOwnerOrAdmin() ||
+                    (hasVerifiedEmail() && resource != null && resource.data.email == request.auth.token.email);
+      allow list: if isOwnerOrAdmin();
+
+      allow create: if isOwnerOrAdmin() &&
+                       isValidId(inviteId) &&
+                       incoming().keys().hasAll(['email', 'displayName', 'role', 'status', 'invitedByUid', 'invitedByEmail', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'role', 'status', 'invitedByUid', 'invitedByEmail', 'expiresAt', 'createdAt', 'updatedAt']) &&
+                       incoming().status == 'pending' &&
+                       incoming().invitedByUid == request.auth.uid &&
+                       incoming().expiresAt > request.time &&
+                       (isOwner() || incoming().role != 'owner') &&
+                       isValidInvitation(incoming());
+
+      allow update: if isValidId(inviteId) &&
+                       isValidInvitation(incoming()) &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Owner or Admin revoking / re-inviting / updating role (Admin cannot touch owner invites)
+                         (isOwnerOrAdmin() &&
+                          (isOwner() || (existing().role != 'owner' && incoming().role != 'owner')) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'expiresAt', 'invitedByUid', 'invitedByEmail', 'updatedAt'])) ||
+                         // Invited user marking their own pending invite accepted while claiming access
+                         (hasVerifiedEmail() &&
+                          existing().status == 'pending' &&
+                          existing().email == request.auth.token.email &&
+                          existing().expiresAt > request.time &&
+                          incoming().status == 'accepted' &&
+                          incoming().role == existing().role &&
+                          incoming().acceptedByUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt', 'updatedAt']))
+                       );
+
+      allow delete: if isOwner() && isValidId(inviteId);
+    }
+
+    // ------------------------------------------------------------------
+    // /agency_settings/{settingsId}
+    // Role-segregated: general (Owner/Admin), finance (Owner/Accountant), security (Owner write only).
+    // ------------------------------------------------------------------
+    match /agency_settings/{settingsId} {
+      allow list: if false;
+
+      allow get: if isSignedIn() && (
+        (settingsId == 'general' && (isOwner() || isActiveUser(request.auth.uid))) ||
+        (settingsId == 'finance' && (isOwner() || isActiveAccountant())) ||
+        (settingsId == 'security' && (isOwner() || isActiveUser(request.auth.uid)))
+      );
+
+      allow create: if (
+        (settingsId == 'general' &&
+         isOwnerOrAdmin() &&
+         incoming().keys().hasAll(['agencyName', 'stateCode', 'timezone', 'defaultLanguage', 'workingDays', 'workStartTime', 'workEndTime', 'updatedAt']) &&
+         incoming().keys().hasOnly(['agencyName', 'logoUrl', 'address', 'stateName', 'stateCode', 'contactEmail', 'contactPhone', 'website', 'timezone', 'defaultLanguage', 'workingDays', 'workStartTime', 'workEndTime', 'updatedByUid', 'updatedAt']) &&
+         isValidGeneralSettings(incoming())) ||
+        (settingsId == 'finance' &&
+         (isOwner() || isActiveAccountant()) &&
+         incoming().keys().hasAll(['currency', 'invoicePrefix', 'fiscalYearStartMonth', 'defaultGstRateBps', 'paymentTermsDays', 'updatedAt']) &&
+         incoming().keys().hasOnly(['currency', 'gstin', 'invoicePrefix', 'fiscalYearStartMonth', 'defaultGstRateBps', 'paymentTermsDays', 'bankDetailsNote', 'updatedByUid', 'updatedAt']) &&
+         isValidFinanceSettings(incoming())) ||
+        (settingsId == 'security' &&
+         isOwner() &&
+         incoming().keys().hasAll(['sessionTimeoutMinutes', 'requireMfaForAdmins', 'passwordMinLength', 'inviteExpiryDays', 'enforceVerifiedEmail', 'updatedAt']) &&
+         incoming().keys().hasOnly(['sessionTimeoutMinutes', 'requireMfaForAdmins', 'passwordMinLength', 'inviteExpiryDays', 'enforceVerifiedEmail', 'updatedByUid', 'updatedAt']) &&
+         isValidSecuritySettings(incoming()))
+      );
+
+      allow update: if (
+        (settingsId == 'general' &&
+         isOwnerOrAdmin() &&
+         isValidGeneralSettings(incoming()) &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['agencyName', 'logoUrl', 'address', 'stateName', 'stateCode', 'contactEmail', 'contactPhone', 'website', 'timezone', 'defaultLanguage', 'workingDays', 'workStartTime', 'workEndTime', 'updatedByUid', 'updatedAt'])) ||
+        (settingsId == 'finance' &&
+         (isOwner() || isActiveAccountant()) &&
+         isValidFinanceSettings(incoming()) &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['currency', 'gstin', 'invoicePrefix', 'fiscalYearStartMonth', 'defaultGstRateBps', 'paymentTermsDays', 'bankDetailsNote', 'updatedByUid', 'updatedAt'])) ||
+        (settingsId == 'security' &&
+         isOwner() &&
+         isValidSecuritySettings(incoming()) &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['sessionTimeoutMinutes', 'requireMfaForAdmins', 'passwordMinLength', 'inviteExpiryDays', 'enforceVerifiedEmail', 'updatedByUid', 'updatedAt']))
+      );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /audit_logs/{logId}
+    // Append-only audit trail for Phase 1 & Phase 2 actions.
+    // ------------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get, list: if isOwnerOrAdmin();
+      allow create: if (isVerifiedBootstrapOwner() || isActiveRoleIn(['owner', 'administrator', 'accountant'])) &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll(['actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+                       incoming().actorUid == request.auth.uid &&
+                       isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /leads/{leadId}
+    // Employees may ONLY read/update leads explicitly assigned to them.
+    // ------------------------------------------------------------------
+    match /leads/{leadId} {
+      allow get: if isSignedIn() && isValidId(leadId) && canReadLead(resource.data);
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'project_manager']) ||
+                     (isActiveRoleIn(['employee']) && resource.data.assigneeUid == request.auth.uid);
+
+      allow create: if (isOwnerOrAdmin() || isActiveRoleIn(['employee'])) &&
+                       isValidId(leadId) &&
+                       incoming().keys().hasAll(['name', 'estimatedValuePaise', 'stage', 'isArchived', 'createdAt', 'updatedAt']) &&
+                       isValidLead(incoming()) &&
+                       incoming().isArchived == false &&
+                       (isOwnerOrAdmin() || ('assigneeUid' in incoming() && incoming().assigneeUid == request.auth.uid));
+
+      allow update: if isSignedIn() &&
+                       isValidId(leadId) &&
+                       isValidLead(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (isActiveEmployee() &&
+                          existing().assigneeUid == request.auth.uid &&
+                          incoming().assigneeUid == existing().assigneeUid &&
+                          incoming().isArchived == existing().isArchived)
+                       );
+
+      // Soft archive only; hard delete forbidden.
+      allow delete: if false;
+
+      match /activities/{activityId} {
+        allow get, list: if isSignedIn() && isValidId(leadId) && canReadLead(get(/databases/$(database)/documents/leads/$(leadId)).data);
+        allow create: if (isOwnerOrAdmin() ||
+                          (isActiveEmployee() && get(/databases/$(database)/documents/leads/$(leadId)).data.assigneeUid == request.auth.uid)) &&
+                         isValidId(activityId) &&
+                         incoming().actorUid == request.auth.uid &&
+                         isValidActivity(incoming());
+        allow update, delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /clients/{clientId}
+    // Employees may ONLY read clients assigned as accountManagerUid.
+    // ------------------------------------------------------------------
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && canReadClient(resource.data);
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'project_manager', 'accountant']) ||
+                     (isActiveRoleIn(['employee']) && resource.data.accountManagerUid == request.auth.uid) ||
+                     (isActiveRoleIn(['client']) && resource.data.clientUserUid == request.auth.uid);
+
+      allow create: if isOwnerOrAdmin() &&
+                       isValidId(clientId) &&
+                       incoming().keys().hasAll(['clientCode', 'name', 'status', 'isArchived', 'createdAt', 'updatedAt']) &&
+                       isValidClient(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(clientId) &&
+                       isValidClient(incoming()) &&
+                       incoming().clientCode == existing().clientCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (isActiveRoleIn(['client']) &&
+                          'clientUserUid' in existing() &&
+                          existing().clientUserUid == request.auth.uid &&
+                          incoming().clientUserUid == existing().clientUserUid &&
+                          incoming().status == existing().status &&
+                          incoming().isArchived == existing().isArchived &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'address', 'state', 'gstin', 'updatedAt']))
+                       );
+
+      // Soft archive only; hard delete forbidden.
+      allow delete: if false;
+
+      match /activities/{activityId} {
+        allow get, list: if isSignedIn() && isValidId(clientId) && canReadClient(get(/databases/$(database)/documents/clients/$(clientId)).data);
+        allow create: if (isOwnerOrAdmin() ||
+                          (isActiveEmployee() && get(/databases/$(database)/documents/clients/$(clientId)).data.accountManagerUid == request.auth.uid)) &&
+                         isValidId(activityId) &&
+                         incoming().actorUid == request.auth.uid &&
+                         isValidActivity(incoming());
+        allow update, delete: if false;
+      }
+
+      match /documents/{docId} {
+        allow get, list: if isSignedIn() && isValidId(clientId) && canReadClient(get(/databases/$(database)/documents/clients/$(clientId)).data);
+        allow create: if isSignedIn() &&
+                         isValidId(docId) &&
+                         (isOwnerOrAdmin() ||
+                          (isActiveRoleIn(['client']) &&
+                           'clientUserUid' in get(/databases/$(database)/documents/clients/$(clientId)).data &&
+                           get(/databases/$(database)/documents/clients/$(clientId)).data.clientUserUid == request.auth.uid)) &&
+                         incoming().uploadedByUid == request.auth.uid &&
+                         isValidClientDocMeta(incoming());
+        allow update, delete: if isOwnerOrAdmin() && isValidId(docId);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /client_keys/{keyId} & /counters/{counterId}
+    // Transactional de-duplication (email/phone SHA-256) and CLT-XXXX sequence.
+    // ------------------------------------------------------------------
+    match /client_keys/{keyId} {
+      allow get: if isOwnerOrAdmin();
+      allow list: if false;
+      allow create: if isOwnerOrAdmin() &&
+                       isValidId(keyId) &&
+                       incoming().keys().hasAll(['clientId', 'kind', 'createdAt']) &&
+                       incoming().keys().hasOnly(['clientId', 'kind', 'createdAt']) &&
+                       incoming().clientId is string && isValidId(incoming().clientId) &&
+                       incoming().kind in ['email', 'phone'] &&
+                       isValidTimestamp(incoming().createdAt);
+      allow update, delete: if false;
+    }
+
+    match /counters/{counterId} {
+      allow get: if (counterId == 'client_code' && isOwnerOrAdmin()) ||
+                    (counterId == 'project_code' && (isOwnerOrAdmin() || isActiveRoleIn(['project_manager']))) ||
+                    (counterId == 'task_code' && (isOwnerOrAdmin() || isActiveRoleIn(['project_manager', 'team_leader']))) ||
+                    (counterId == 'employee_code' && isOwnerOrAdmin()) ||
+                    (counterId in ['invoice_number', 'receipt_number'] && (isOwnerOrAdmin() || isActiveAccountant()));
+      allow list: if false;
+      allow create: if ((counterId == 'client_code' && isOwnerOrAdmin()) ||
+                        (counterId == 'project_code' && (isOwnerOrAdmin() || isActiveRoleIn(['project_manager']))) ||
+                        (counterId == 'task_code' && (isOwnerOrAdmin() || isActiveRoleIn(['project_manager', 'team_leader']))) ||
+                        (counterId == 'employee_code' && isOwnerOrAdmin()) ||
+                        (counterId in ['invoice_number', 'receipt_number'] && (isOwnerOrAdmin() || isActiveAccountant()))) &&
+                       incoming().keys().hasAll(['nextValue', 'updatedAt']) &&
+                       incoming().nextValue is int && incoming().nextValue >= 1 &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if ((counterId == 'client_code' && isOwnerOrAdmin()) ||
+                        (counterId == 'project_code' && (isOwnerOrAdmin() || isActiveRoleIn(['project_manager']))) ||
+                        (counterId == 'task_code' && (isOwnerOrAdmin() || isActiveRoleIn(['project_manager', 'team_leader']))) ||
+                        (counterId == 'employee_code' && isOwnerOrAdmin()) ||
+                        (counterId in ['invoice_number', 'receipt_number'] && (isOwnerOrAdmin() || isActiveAccountant()))) &&
+                       incoming().nextValue is int &&
+                       incoming().nextValue == existing().nextValue + 1 &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /task_recurrence_keys/{keyId}
+    // Immutable atomic lock guaranteeing recurrence never creates duplicates.
+    // ------------------------------------------------------------------
+    match /task_recurrence_keys/{keyId} {
+      allow get: if (isVerifiedBootstrapOwner() || isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader'])) &&
+                    isValidId(keyId);
+      allow list: if false;
+      allow create: if (isVerifiedBootstrapOwner() || isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader'])) &&
+                       isValidId(keyId) &&
+                       incoming().keys().hasAll(['seriesId', 'dueDate', 'taskId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['seriesId', 'dueDate', 'taskId', 'createdAt']) &&
+                       incoming().seriesId is string && isValidId(incoming().seriesId) &&
+                       isValidIsoDate(incoming().dueDate) &&
+                       incoming().taskId is string && isValidId(incoming().taskId) &&
+                       isValidTimestamp(incoming().createdAt);
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /projects/{projectId}
+    // Budget is strictly segregated under /projects/{projectId}/finance/budget
+    // so roles without finance or project authority can never read it.
+    // ------------------------------------------------------------------
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && canReadProject(resource.data);
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'accountant']) ||
+                     (isActiveRoleIn(['project_manager']) && resource.data.managerUid == request.auth.uid) ||
+                     (isActiveRoleIn(['team_leader', 'employee']) && request.auth.uid in resource.data.teamMemberUids) ||
+                     (isActiveRoleIn(['client']) && resource.data.clientUserUid == request.auth.uid);
+
+      allow create: if (isOwnerOrAdmin() || isActiveRoleIn(['project_manager'])) &&
+                       isValidId(projectId) &&
+                       incoming().keys().hasAll(['projectCode', 'name', 'teamMemberUids', 'startDate', 'deadline', 'priority', 'status', 'progressPercent', 'isArchived', 'createdAt', 'updatedAt']) &&
+                       isValidProject(incoming()) &&
+                       incoming().isArchived == false &&
+                       (isOwnerOrAdmin() || incoming().managerUid == request.auth.uid);
+
+      allow update: if isSignedIn() &&
+                       isValidId(projectId) &&
+                       isValidProject(incoming()) &&
+                       incoming().projectCode == existing().projectCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (isActiveRoleIn(['project_manager']) &&
+                          existing().managerUid == request.auth.uid &&
+                          incoming().managerUid == existing().managerUid &&
+                          incoming().isArchived == existing().isArchived)
+                       );
+
+      // Soft archive only; hard delete forbidden.
+      allow delete: if false;
+
+      // Segregated budget doc: unreadable by employee, team_leader, or client!
+      match /finance/{docId} {
+        allow get: if docId == 'budget' && isValidId(projectId) && canReadProjectBudget(projectId);
+        allow list: if false;
+        allow create, update: if docId == 'budget' &&
+                                 isValidId(projectId) &&
+                                 canWriteProjectBudget() &&
+                                 isValidProjectBudget(incoming());
+        allow delete: if false;
+      }
+
+      match /milestones/{milestoneId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(projectId) &&
+                            exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                            (canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
+                             (!isActiveRoleIn(['client']) || resource.data.clientVisible == true));
+        allow create, update: if isSignedIn() &&
+                                 isValidId(projectId) &&
+                                 isValidId(milestoneId) &&
+                                 exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                                 canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
+                                 isValidMilestone(incoming());
+        allow delete: if false;
+      }
+
+      match /deliverables/{deliverableId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(projectId) &&
+                            exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                            canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
+                            (!isActiveRoleIn(['client']) || resource.data.clientVisible == true);
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(deliverableId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         (canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) ||
+                          (isActiveRoleIn(['team_leader', 'employee']) &&
+                           request.auth.uid in get(/databases/$(database)/documents/projects/$(projectId)).data.teamMemberUids)) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidDeliverable(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(deliverableId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         isValidDeliverable(incoming()) &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) ||
+                           (isActiveRoleIn(['client']) &&
+                            get(/databases/$(database)/documents/projects/$(projectId)).data.clientUserUid == request.auth.uid &&
+                            existing().clientVisible == true &&
+                            incoming().status in ['approved', 'changes_requested'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Immutable approval records
+      match /approvals/{approvalId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(projectId) &&
+                            exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                            canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data);
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(approvalId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         (
+                           canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) ||
+                           (isActiveRoleIn(['client']) &&
+                            get(/databases/$(database)/documents/projects/$(projectId)).data.clientUserUid == request.auth.uid)
+                         ) &&
+                         incoming().decidedByUid == request.auth.uid &&
+                         isValidApproval(incoming());
+        allow update, delete: if false;
+      }
+
+      match /discussions/{commentId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(projectId) &&
+                            exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                            canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
+                            (!isActiveRoleIn(['client']) || resource.data.isInternal == false);
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(commentId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
+                         incoming().authorUid == request.auth.uid &&
+                         (!isActiveRoleIn(['client']) || incoming().isInternal == false) &&
+                         isValidDiscussion(incoming());
+        allow update, delete: if false;
+      }
+
+      match /attachments/{docId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(projectId) &&
+                            exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                            canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data);
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(docId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         (canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) ||
+                          (isActiveRoleIn(['team_leader', 'employee']) &&
+                           request.auth.uid in get(/databases/$(database)/documents/projects/$(projectId)).data.teamMemberUids) ||
+                          (isActiveRoleIn(['client']) &&
+                           get(/databases/$(database)/documents/projects/$(projectId)).data.clientUserUid == request.auth.uid)) &&
+                         incoming().uploadedByUid == request.auth.uid &&
+                         isValidClientDocMeta(incoming());
+        allow delete: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data);
+        allow update: if false;
+      }
+
+      // Client requirements submitted on own project
+      match /requirements/{reqId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(projectId) &&
+                            exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                            canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data);
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(reqId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
+                         incoming().submittedByUid == request.auth.uid &&
+                         isValidRequirement(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(reqId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
+                         incoming().submittedByUid == existing().submittedByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidRequirement(incoming());
+        allow delete: if false;
+      }
+
+      // Immutable activity & status change history
+      match /activities/{activityId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(projectId) &&
+                            exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                            canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data);
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(activityId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         (canLogProjectStatusActivity() ||
+                          canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data)) &&
+                         incoming().actorUid == request.auth.uid &&
+                         isValidActivity(incoming());
+        allow update, delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /tasks/{taskId}
+    // Only authorised reviewers (Owner/Admin/PM or task's teamLeaderUid)
+    // may mark a task completed (especially from in_review) or revision_required.
+    // Recurrence spawns atomically with /task_recurrence_keys lock.
+    // ------------------------------------------------------------------
+    match /tasks/{taskId} {
+      allow get: if isSignedIn() && isValidId(taskId) && canReadTask(resource.data);
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'project_manager']) ||
+                     (isActiveRoleIn(['team_leader']) &&
+                      (resource.data.teamLeaderUid == request.auth.uid ||
+                       request.auth.uid in resource.data.assigneeUids)) ||
+                     (isActiveRoleIn(['employee', 'accountant']) && request.auth.uid in resource.data.assigneeUids) ||
+                     (isActiveRoleIn(['client']) &&
+                      resource.data.clientVisible == true &&
+                      resource.data.clientUserUid == request.auth.uid);
+
+      allow create: if (isOwnerOrAdmin() || isActiveRoleIn(['project_manager', 'team_leader'])) &&
+                       isValidId(taskId) &&
+                       incoming().keys().hasAll(['taskCode', 'title', 'assigneeUids', 'priority', 'status', 'deadline', 'progressPercent', 'clientVisible', 'recurrenceRule', 'totalMinutesLogged', 'isArchived', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                       isValidTask(incoming()) &&
+                       incoming().isArchived == false &&
+                       incoming().createdByUid == request.auth.uid &&
+                       (isOwnerOrAdmin() || isActiveRoleIn(['project_manager']) || incoming().teamLeaderUid == request.auth.uid);
+
+      allow update: if isSignedIn() &&
+                       isValidId(taskId) &&
+                       isValidTask(incoming()) &&
+                       incoming().taskCode == existing().taskCode &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isVerifiedBootstrapOwner() ||
+                         (isActiveUser(request.auth.uid) &&
+                          canUpdateTaskWithRole(userRole(request.auth.uid), existing(), incoming()))
+                       );
+
+      // Soft archive only; hard delete forbidden.
+      allow delete: if false;
+
+      match /checklist/{itemId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(taskId) &&
+                            exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                            canReadTask(get(/databases/$(database)/documents/tasks/$(taskId)).data);
+        allow create: if isSignedIn() &&
+                         isValidId(taskId) &&
+                         isValidId(itemId) &&
+                         exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                         (canReviewTask(get(/databases/$(database)/documents/tasks/$(taskId)).data) ||
+                          (isActiveRoleIn(['employee', 'accountant', 'team_leader']) &&
+                           request.auth.uid in get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeUids)) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         isValidChecklistItem(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(taskId) &&
+                         isValidId(itemId) &&
+                         exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                         (canReviewTask(get(/databases/$(database)/documents/tasks/$(taskId)).data) ||
+                          (isActiveRoleIn(['employee', 'accountant', 'team_leader']) &&
+                           request.auth.uid in get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeUids)) &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidChecklistItem(incoming());
+        allow delete: if false;
+      }
+
+      match /files/{fileId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(taskId) &&
+                            exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                            canReadTask(get(/databases/$(database)/documents/tasks/$(taskId)).data);
+        allow create: if isSignedIn() &&
+                         isValidId(taskId) &&
+                         isValidId(fileId) &&
+                         exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                         (canReviewTask(get(/databases/$(database)/documents/tasks/$(taskId)).data) ||
+                          (isActiveRoleIn(['employee', 'accountant', 'team_leader']) &&
+                           request.auth.uid in get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeUids)) &&
+                         incoming().uploadedByUid == request.auth.uid &&
+                         isValidClientDocMeta(incoming());
+        allow delete: if isSignedIn() &&
+                         isValidId(taskId) &&
+                         exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                         canReviewTask(get(/databases/$(database)/documents/tasks/$(taskId)).data);
+        allow update: if false;
+      }
+
+      match /comments/{commentId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(taskId) &&
+                            exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                            canReadTask(get(/databases/$(database)/documents/tasks/$(taskId)).data) &&
+                            (!isActiveRoleIn(['client']) || resource.data.isInternal == false);
+        allow create: if isSignedIn() &&
+                         isValidId(taskId) &&
+                         isValidId(commentId) &&
+                         exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                         canReadTask(get(/databases/$(database)/documents/tasks/$(taskId)).data) &&
+                         incoming().authorUid == request.auth.uid &&
+                         (!isActiveRoleIn(['client']) || incoming().isInternal == false) &&
+                         isValidDiscussion(incoming());
+        allow update, delete: if false;
+      }
+
+      // Employee time entries are NEVER readable by clients.
+      match /time_entries/{entryId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(taskId) &&
+                            !isActiveRoleIn(['client']) &&
+                            exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                            canReadTask(get(/databases/$(database)/documents/tasks/$(taskId)).data);
+        allow create: if isSignedIn() &&
+                         isValidId(taskId) &&
+                         isValidId(entryId) &&
+                         !isActiveRoleIn(['client']) &&
+                         exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                         (canReviewTask(get(/databases/$(database)/documents/tasks/$(taskId)).data) ||
+                          (isActiveRoleIn(['employee', 'accountant', 'team_leader']) &&
+                           request.auth.uid in get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeUids)) &&
+                         incoming().userUid == request.auth.uid &&
+                         isValidTimeEntry(incoming());
+        allow update, delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /employees/{empId}
+    // Clients are completely blocked from employee records.
+    // ------------------------------------------------------------------
+    match /employees/{empId} {
+      allow get: if isSignedIn() && isValidId(empId) && (
+        isVerifiedBootstrapOwner() ||
+        isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'accountant']) ||
+        (isActiveRoleIn(['employee']) && resource.data.userUid == request.auth.uid)
+      );
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'accountant']) ||
+                     (isActiveRoleIn(['employee']) && resource.data.userUid == request.auth.uid);
+
+      allow create: if isOwnerOrAdmin() &&
+                       isValidId(empId) &&
+                       incoming().keys().hasAll(['employeeCode', 'userUid', 'fullName', 'email', 'joiningDate', 'status', 'scheduleDays', 'scheduleStart', 'scheduleEnd', 'teams', 'performanceRating', 'isArchived', 'createdAt', 'updatedAt']) &&
+                       isValidEmployee(incoming()) &&
+                       incoming().isArchived == false;
+
+      allow update: if isSignedIn() &&
+                       isValidId(empId) &&
+                       isValidEmployee(incoming()) &&
+                       incoming().employeeCode == existing().employeeCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (isActiveRoleIn(['employee', 'team_leader', 'project_manager', 'accountant']) &&
+                          existing().userUid == request.auth.uid &&
+                          incoming().userUid == existing().userUid &&
+                          incoming().joiningDate == existing().joiningDate &&
+                          incoming().status == existing().status &&
+                          incoming().performanceRating == existing().performanceRating &&
+                          incoming().isArchived == existing().isArchived &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'phone', 'photoUrl', 'emergencyContactName', 'emergencyContactPhone', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if false;
+
+      match /documents/{docId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(empId) &&
+                            exists(/databases/$(database)/documents/employees/$(empId)) &&
+                            (isOwnerOrAdmin() ||
+                             (isActiveRoleIn(['employee', 'team_leader', 'project_manager', 'accountant']) &&
+                              get(/databases/$(database)/documents/employees/$(empId)).data.userUid == request.auth.uid));
+        allow create: if isOwnerOrAdmin() &&
+                         isValidId(empId) &&
+                         isValidId(docId) &&
+                         incoming().uploadedByUid == request.auth.uid &&
+                         isValidClientDocMeta(incoming());
+        allow delete: if isOwnerOrAdmin() && isValidId(empId) && isValidId(docId);
+        allow update: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /attendance/{attId} (doc ID = {userUid}_{YYYY-MM-DD})
+    // Server time ONLY (`== request.time`); NO double check-in; NO location.
+    // ------------------------------------------------------------------
+    match /attendance/{attId} {
+      allow get: if isSignedIn() && isValidId(attId) && (
+        isVerifiedBootstrapOwner() ||
+        isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'accountant']) ||
+        (isActiveRoleIn(['employee']) && resource.data.userUid == request.auth.uid)
+      );
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'accountant']) ||
+                     (isActiveRoleIn(['employee']) && resource.data.userUid == request.auth.uid);
+
+      allow create: if isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'employee', 'accountant']) &&
+                       isValidId(attId) &&
+                       attId == incoming().userUid + '_' + incoming().workDate &&
+                       incoming().userUid == request.auth.uid &&
+                       incoming().status == 'checked_in' &&
+                       incoming().checkInAt == request.time &&
+                       (!('checkOutAt' in incoming()) || incoming().checkOutAt == null) &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time &&
+                       isValidAttendance(incoming());
+
+      allow update: if isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'employee', 'accountant']) &&
+                       isValidId(attId) &&
+                       existing().userUid == request.auth.uid &&
+                       incoming().userUid == existing().userUid &&
+                       incoming().workDate == existing().workDate &&
+                       incoming().checkInAt == existing().checkInAt &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt == request.time &&
+                       hasNoLocationFields(incoming()) &&
+                       isValidAttendance(incoming()) &&
+                       (
+                         (existing().status == 'checked_in' &&
+                          incoming().status == 'checked_out' &&
+                          incoming().checkOutAt == request.time &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'checkOutAt', 'workedMinutes', 'totalBreakMinutes', 'updatedAt'
+                          ])) ||
+                         (existing().status == 'checked_in' &&
+                          incoming().status == 'checked_in' &&
+                          (!('checkOutAt' in incoming()) || incoming().checkOutAt == null) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'totalBreakMinutes', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if false;
+
+      match /breaks/{breakId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(attId) &&
+                            exists(/databases/$(database)/documents/attendance/$(attId)) &&
+                            (isOwnerOrAdmin() ||
+                             isActiveRoleIn(['project_manager', 'team_leader', 'accountant']) ||
+                             get(/databases/$(database)/documents/attendance/$(attId)).data.userUid == request.auth.uid);
+        allow create: if isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'employee', 'accountant']) &&
+                         isValidId(attId) &&
+                         isValidId(breakId) &&
+                         incoming().userUid == request.auth.uid &&
+                         incoming().startedAt == request.time &&
+                         (!('endedAt' in incoming()) || incoming().endedAt == null) &&
+                         incoming().breakMinutes == 0 &&
+                         hasNoLocationFields(incoming());
+        allow update: if isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'employee', 'accountant']) &&
+                         isValidId(attId) &&
+                         isValidId(breakId) &&
+                         existing().userUid == request.auth.uid &&
+                         existing().endedAt == null &&
+                         incoming().userUid == existing().userUid &&
+                         incoming().startedAt == existing().startedAt &&
+                         incoming().endedAt == request.time &&
+                         incoming().breakMinutes is int &&
+                         incoming().breakMinutes >= 0 &&
+                         incoming().breakMinutes <= 1440 &&
+                         hasNoLocationFields(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['endedAt', 'breakMinutes']);
+        allow delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /leave_requests/{leaveId}
+    // Nobody can approve or reject their OWN leave request.
+    // ------------------------------------------------------------------
+    match /leave_requests/{leaveId} {
+      allow get: if isSignedIn() && isValidId(leaveId) && (
+        isVerifiedBootstrapOwner() ||
+        isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader']) ||
+        (isActiveRoleIn(['employee', 'accountant']) && resource.data.userUid == request.auth.uid)
+      );
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader']) ||
+                     (isActiveRoleIn(['employee', 'accountant']) && resource.data.userUid == request.auth.uid);
+
+      allow create: if isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'employee', 'accountant']) &&
+                       isValidId(leaveId) &&
+                       incoming().userUid == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       isValidLeaveRequest(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(leaveId) &&
+                       isValidLeaveRequest(incoming()) &&
+                       existing().status == 'pending' &&
+                       incoming().userUid == existing().userUid &&
+                       incoming().startDate == existing().startDate &&
+                       incoming().endDate == existing().endDate &&
+                       incoming().leaveType == existing().leaveType &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Reviewer decision: strictly forbidden on own leave request!
+                         ((isVerifiedBootstrapOwner() || isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader'])) &&
+                          existing().userUid != request.auth.uid &&
+                          incoming().status in ['approved', 'rejected'] &&
+                          incoming().reviewedByUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'reviewedAt', 'updatedAt'
+                          ])) ||
+                         // Self may only cancel own pending leave request.
+                         (existing().userUid == request.auth.uid &&
+                          incoming().status == 'cancelled' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /calendar_events/{eventId}
+    // ------------------------------------------------------------------
+    match /calendar_events/{eventId} {
+      allow get, list: if isVerifiedBootstrapOwner() ||
+                          isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'employee', 'accountant']) ||
+                          (isActiveRoleIn(['client']) && resource.data.clientVisible == true);
+      allow create: if (isVerifiedBootstrapOwner() || isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'accountant'])) &&
+                       isValidId(eventId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       isValidCalendarEvent(incoming());
+      allow update: if (isVerifiedBootstrapOwner() || isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'accountant'])) &&
+                       isValidId(eventId) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidCalendarEvent(incoming());
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /invoices/{invoiceId}
+    // Clients can read ONLY their own non-draft invoices.
+    // ------------------------------------------------------------------
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && (
+        isVerifiedBootstrapOwner() ||
+        isActiveRoleIn(['owner', 'administrator', 'accountant']) ||
+        (isActiveRoleIn(['client']) &&
+         resource.data.clientUserUid == request.auth.uid &&
+         resource.data.status != 'draft')
+      );
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'accountant']) ||
+                     (isActiveRoleIn(['client']) &&
+                      resource.data.clientUserUid == request.auth.uid &&
+                      resource.data.status != 'draft');
+      allow create: if (isOwnerOrAdmin() || isActiveAccountant()) &&
+                       isValidId(invoiceId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       isValidInvoice(incoming());
+      allow update: if (isOwnerOrAdmin() || isActiveAccountant()) &&
+                       isValidId(invoiceId) &&
+                       incoming().invoiceNumber == existing().invoiceNumber &&
+                       incoming().clientId == existing().clientId &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidInvoice(incoming());
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /payments/{paymentId}
+    // Immutable payment & receipt records; clients read ONLY their own.
+    // ------------------------------------------------------------------
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (
+        isVerifiedBootstrapOwner() ||
+        isActiveRoleIn(['owner', 'administrator', 'accountant']) ||
+        (isActiveRoleIn(['client']) && resource.data.clientUserUid == request.auth.uid)
+      );
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'accountant']) ||
+                     (isActiveRoleIn(['client']) && resource.data.clientUserUid == request.auth.uid);
+      allow create: if (isOwnerOrAdmin() || isActiveAccountant()) &&
+                       isValidId(paymentId) &&
+                       incoming().recordedByUid == request.auth.uid &&
+                       isValidPayment(incoming());
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /conversations/{conversationId} (+ /messages/{messageId})
+    // Supports internal staff rooms, project threads, and client rooms.
+    // Clients can NEVER read internal rooms or another client's rooms/files.
+    // ------------------------------------------------------------------
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && canReadConversation(resource.data);
+      allow list: if isVerifiedBootstrapOwner() ||
+                     isActiveRoleIn(['owner', 'administrator', 'project_manager']) ||
+                     (isActiveRoleIn(['team_leader', 'employee', 'accountant']) &&
+                      (resource.data.kind == 'internal' || request.auth.uid in resource.data.participantUids)) ||
+                     (isActiveRoleIn(['client']) &&
+                      resource.data.kind in ['project', 'client'] &&
+                      resource.data.clientUserUid == request.auth.uid &&
+                      request.auth.uid in resource.data.participantUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       isValidConversation(incoming()) &&
+                       (
+                         isVerifiedBootstrapOwner() ||
+                         isActiveRoleIn(['owner', 'administrator', 'project_manager', 'team_leader', 'employee', 'accountant']) ||
+                         (isActiveRoleIn(['client']) &&
+                          incoming().kind == 'client' &&
+                          incoming().clientUserUid == request.auth.uid &&
+                          request.auth.uid in incoming().participantUids)
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       canReadConversation(existing()) &&
+                       incoming().kind == existing().kind &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidConversation(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'lastMessagePreview', 'lastMessageByUid', 'lastMessageAt', 'readByUids', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() &&
+                            isValidId(conversationId) &&
+                            exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+                            canReadConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data) &&
+                            (!isActiveRoleIn(['client']) || resource.data.isInternal == false);
+        allow create: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+                         canReadConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data) &&
+                         incoming().senderUid == request.auth.uid &&
+                         (!isActiveRoleIn(['client']) || incoming().isInternal == false) &&
+                         isValidConversationMessage(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+                         canReadConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']) &&
+                         incoming().readByUids is list &&
+                         incoming().readByUids.hasAll(existing().readByUids) &&
+                         request.auth.uid in incoming().readByUids &&
+                         incoming().readByUids.size() <= existing().readByUids.size() + 1;
+        allow delete: if false;
+      }
+    }
+  }
+}
