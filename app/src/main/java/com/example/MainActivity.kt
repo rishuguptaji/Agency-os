@@ -43,7 +43,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.signOutUser
 import com.example.data.firestore.AgencyFirestoreRepository
+import com.example.data.firestore.DocumentsFirestoreRepository
 import com.example.data.firestore.HrFirestoreRepository
+import com.example.data.firestore.NotificationsFirestoreRepository
 import com.example.data.firestore.PortalFirestoreRepository
 import com.example.data.firestore.TasksFirestoreRepository
 import com.example.data.preferences.ThemeMode
@@ -57,9 +59,11 @@ import com.example.ui.state.AgencySettingsViewModel
 import com.example.ui.state.AiAdvisorViewModel
 import com.example.ui.state.CalendarViewModel
 import com.example.ui.state.CrmViewModel
+import com.example.ui.state.DocumentsViewModel
 import com.example.ui.state.HrViewModel
 import com.example.ui.state.MainViewModel
 import com.example.ui.state.MessagesViewModel
+import com.example.ui.state.NotificationsViewModel
 import com.example.ui.state.PortalViewModel
 import com.example.ui.state.ProjectsViewModel
 import com.example.ui.state.SessionViewModel
@@ -383,7 +387,37 @@ class MainActivity : ComponentActivity() {
                                                         currentUserRole = roleKey,
                                                         currentUserName = gate.profile?.displayName.orEmpty(),
                                                         portalRepo = portalRepo,
-                                                        agencyRepo = firestoreRepo
+                                                        agencyRepo = firestoreRepo,
+                                                        hrRepo = hrRepo
+                                                    )
+                                                }
+                                            }
+                                        )
+                                        val docsRepo = remember(uid) {
+                                            DocumentsFirestoreRepository(applicationContext)
+                                        }
+                                        val documentsViewModel: DocumentsViewModel = viewModel(
+                                            key = "documents_${uid}_$roleKey",
+                                            factory = viewModelFactory {
+                                                initializer {
+                                                    DocumentsViewModel(
+                                                        currentUserId = uid,
+                                                        currentUserRole = roleKey,
+                                                        docsRepo = docsRepo
+                                                    )
+                                                }
+                                            }
+                                        )
+                                        val notifRepo = remember(uid) {
+                                            NotificationsFirestoreRepository(applicationContext)
+                                        }
+                                        val notificationsViewModel: NotificationsViewModel = viewModel(
+                                            key = "notifications_${uid}_$roleKey",
+                                            factory = viewModelFactory {
+                                                initializer {
+                                                    NotificationsViewModel(
+                                                        currentUserId = uid,
+                                                        notifRepo = notifRepo
                                                     )
                                                 }
                                             }
@@ -432,6 +466,8 @@ class MainActivity : ComponentActivity() {
                                             calendarViewModel = calendarViewModel,
                                             portalViewModel = portalViewModel,
                                             messagesViewModel = messagesViewModel,
+                                            documentsViewModel = documentsViewModel,
+                                            notificationsViewModel = notificationsViewModel,
                                             teamViewModel = teamViewModel,
                                             agencySettingsViewModel = agencySettingsViewModel,
                                             onRefreshMfa = sessionViewModel::refreshMfaFactors,

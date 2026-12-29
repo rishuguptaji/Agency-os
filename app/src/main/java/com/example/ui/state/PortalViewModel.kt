@@ -1,7 +1,9 @@
 package com.example.ui.state
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.firestore.AgencyFirestoreRepository
 import com.example.data.firestore.ApprovalRecordDoc
 import com.example.data.firestore.ClientDoc
@@ -27,7 +29,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class PortalBanner(
-    val message: String,
+    @StringRes val messageRes: Int? = null,
+    val rawMessage: String? = null,
     val isError: Boolean = false
 )
 
@@ -147,7 +150,7 @@ class PortalViewModel(
         gstin: String,
         onDone: () -> Unit = {}
     ) = runAction(
-        successMessage = "Contact details updated.",
+        successRes = R.string.portal_msg_contact_updated,
         onDone = onDone
     ) {
         portalRepo.updateOwnClientContact(clientId, phone, address, state, gstin)
@@ -160,7 +163,7 @@ class PortalViewModel(
         url: String,
         onDone: () -> Unit = {}
     ) = runAction(
-        successMessage = "File link added.",
+        successRes = R.string.portal_msg_file_added,
         onDone = onDone
     ) {
         portalRepo.addClientDocument(clientId, title, category, url)
@@ -174,7 +177,7 @@ class PortalViewModel(
         attachmentUrl: String,
         onDone: () -> Unit = {}
     ) = runAction(
-        successMessage = "Requirement submitted.",
+        successRes = R.string.portal_msg_req_submitted,
         onDone = onDone
     ) {
         portalRepo.submitRequirement(projectId, title, details, priority, attachmentUrl)
@@ -187,7 +190,7 @@ class PortalViewModel(
         url: String,
         onDone: () -> Unit = {}
     ) = runAction(
-        successMessage = "Project file link uploaded.",
+        successRes = R.string.portal_msg_prj_file_added,
         onDone = onDone
     ) {
         portalRepo.uploadProjectAttachment(projectId, title, category, url)
@@ -200,7 +203,7 @@ class PortalViewModel(
         comment: String,
         onDone: () -> Unit = {}
     ) = runAction(
-        successMessage = if (decision == "approved") "Deliverable approved." else "Revision requested.",
+        successRes = if (decision == "approved") R.string.portal_msg_del_approved else R.string.portal_msg_del_revision,
         onDone = onDone
     ) {
         agencyRepo.recordDeliverableApproval(projectId, deliverable, decision, comment, currentUserRole)
@@ -221,12 +224,12 @@ class PortalViewModel(
     ) {
         val subtotalPaise = parseRupeesToPaise(subtotalRaw)
         if (subtotalPaise == null || subtotalPaise <= 0L) {
-            _banner.value = PortalBanner("Enter a valid positive subtotal.", isError = true)
+            _banner.value = PortalBanner(messageRes = R.string.portal_msg_inv_subtotal_err, isError = true)
             return
         }
         val taxPaise = if (taxRaw.isBlank()) 0L else parseRupeesToPaise(taxRaw)
         if (taxPaise == null || taxPaise < 0L) {
-            _banner.value = PortalBanner("Enter a valid tax amount.", isError = true)
+            _banner.value = PortalBanner(messageRes = R.string.portal_msg_inv_tax_err, isError = true)
             return
         }
         val doc = InvoiceDoc(
@@ -245,7 +248,7 @@ class PortalViewModel(
             pdfUrl = pdfUrl
         )
         runAction(
-            successMessage = "Invoice issued.",
+            successRes = R.string.portal_msg_inv_issued,
             onDone = onDone
         ) {
             portalRepo.createInvoice(doc).map { Unit }
@@ -262,11 +265,11 @@ class PortalViewModel(
     ) {
         val amountPaise = parseRupeesToPaise(amountRaw)
         if (amountPaise == null || amountPaise <= 0L) {
-            _banner.value = PortalBanner("Enter a valid payment amount.", isError = true)
+            _banner.value = PortalBanner(messageRes = R.string.portal_msg_pay_amount_err, isError = true)
             return
         }
         runAction(
-            successMessage = "Payment receipt recorded.",
+            successRes = R.string.portal_msg_pay_recorded,
             onDone = onDone
         ) {
             portalRepo.recordPayment(invoice, amountPaise, method, reference, receiptUrl).map { Unit }
@@ -274,7 +277,7 @@ class PortalViewModel(
     }
 
     private fun runAction(
-        successMessage: String,
+        @StringRes successRes: Int,
         onDone: () -> Unit,
         block: suspend () -> Result<Unit>
     ) {
@@ -284,11 +287,12 @@ class PortalViewModel(
             val res = block()
             _isBusy.value = false
             res.onSuccess {
-                _banner.value = PortalBanner(successMessage, isError = false)
+                _banner.value = PortalBanner(messageRes = successRes, isError = false)
                 onDone()
             }.onFailure { err ->
                 _banner.value = PortalBanner(
-                    err.localizedMessage ?: "Action failed.",
+                    messageRes = if (err.localizedMessage.isNullOrBlank()) R.string.portal_msg_action_failed else null,
+                    rawMessage = err.localizedMessage,
                     isError = true
                 )
             }

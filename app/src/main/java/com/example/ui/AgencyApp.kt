@@ -25,8 +25,10 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SpaceDashboard
@@ -39,16 +41,20 @@ import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SpaceDashboard
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Work
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -94,20 +100,26 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.auth.MfaFactorInfo
+import com.example.data.firestore.TaskStatus
 import com.example.data.firestore.UserProfileDoc
+import com.example.data.firestore.isTaskOverdue
+import com.example.data.firestore.todayIsoDateIst
 import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.ClientPreferences
 import com.example.data.preferences.ThemeMode
 import com.example.data.remote.BackendAuthResult
 import com.example.domain.model.RoleCatalog
 import com.example.ui.components.LanguageQuickToggle
+import com.example.ui.screens.DashboardMetrics
 import com.example.ui.screens.AccessMatrixScreen
 import com.example.ui.screens.AgencySettingsScreen
 import com.example.ui.screens.AiAdvisorScreen
 import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.ClientPortalScreen
 import com.example.ui.screens.CrmHubScreen
+import com.example.ui.screens.DocumentsScreen
 import com.example.ui.screens.MessagesScreen
+import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.PeopleScreen
 import com.example.ui.screens.ProjectsScreen
@@ -118,9 +130,12 @@ import com.example.ui.screens.TeamAdminScreen
 import com.example.ui.state.AgencySettingsViewModel
 import com.example.ui.state.AiAdvisorViewModel
 import com.example.ui.state.CalendarViewModel
+import com.example.ui.state.CrmListState
 import com.example.ui.state.CrmViewModel
+import com.example.ui.state.DocumentsViewModel
 import com.example.ui.state.HrViewModel
 import com.example.ui.state.MessagesViewModel
+import com.example.ui.state.NotificationsViewModel
 import com.example.ui.state.PortalViewModel
 import com.example.ui.state.ProjectsViewModel
 import com.example.ui.state.ServerFormState
@@ -200,6 +215,22 @@ enum class AgencyRoute(
         testTag = "nav_messages",
         showInBottomBar = false
     ),
+    DOCUMENTS(
+        route = "documents",
+        labelRes = R.string.nav_documents,
+        selectedIcon = Icons.Filled.FolderCopy,
+        unselectedIcon = Icons.Outlined.FolderCopy,
+        testTag = "nav_documents",
+        showInBottomBar = false
+    ),
+    NOTIFICATIONS(
+        route = "notifications",
+        labelRes = R.string.nav_notifications,
+        selectedIcon = Icons.Filled.Notifications,
+        unselectedIcon = Icons.Outlined.Notifications,
+        testTag = "nav_notifications",
+        showInBottomBar = false
+    ),
     TEAM(
         route = "team",
         labelRes = R.string.nav_team,
@@ -250,6 +281,51 @@ enum class AgencyRoute(
     )
 }
 
+internal fun isRouteVisibleForRole(route: AgencyRoute, role: String): Boolean = when (route) {
+    AgencyRoute.OVERVIEW -> role != "client"
+    AgencyRoute.CRM -> role in setOf("owner", "administrator", "project_manager", "employee")
+    AgencyRoute.PROJECTS -> role != "client"
+    AgencyRoute.TASKS -> true
+    AgencyRoute.PEOPLE -> role != "client"
+    AgencyRoute.CALENDAR -> role != "client"
+    AgencyRoute.PORTAL -> role in setOf("owner", "administrator", "project_manager", "accountant", "client")
+    AgencyRoute.MESSAGES -> true
+    AgencyRoute.DOCUMENTS -> true
+    AgencyRoute.NOTIFICATIONS -> true
+    AgencyRoute.TEAM -> role in setOf("owner", "administrator")
+    AgencyRoute.ADVISOR -> role in setOf("owner", "administrator", "project_manager", "accountant")
+    AgencyRoute.AGENCY_SETTINGS -> role in setOf("owner", "administrator", "accountant")
+    AgencyRoute.SERVER -> role in setOf("owner", "administrator")
+    AgencyRoute.ACCESS -> role in setOf("owner", "administrator")
+    AgencyRoute.SETTINGS -> true
+}
+
+internal fun bottomBarRoutesForRole(role: String): List<AgencyRoute> = when (role) {
+    "client" -> listOf(
+        AgencyRoute.PORTAL,
+        AgencyRoute.TASKS,
+        AgencyRoute.MESSAGES,
+        AgencyRoute.SETTINGS
+    )
+    "team_leader", "employee" -> listOf(
+        AgencyRoute.OVERVIEW,
+        AgencyRoute.TASKS,
+        AgencyRoute.CALENDAR,
+        AgencyRoute.MESSAGES,
+        AgencyRoute.SETTINGS
+    )
+    else -> listOf(
+        AgencyRoute.OVERVIEW,
+        AgencyRoute.TASKS,
+        AgencyRoute.PEOPLE,
+        AgencyRoute.MESSAGES,
+        AgencyRoute.SETTINGS
+    )
+}
+
+internal fun startRouteForRole(role: String): AgencyRoute =
+    if (role == "client") AgencyRoute.PORTAL else AgencyRoute.OVERVIEW
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgencyApp(
@@ -272,6 +348,8 @@ fun AgencyApp(
     calendarViewModel: CalendarViewModel,
     portalViewModel: PortalViewModel,
     messagesViewModel: MessagesViewModel,
+    documentsViewModel: DocumentsViewModel,
+    notificationsViewModel: NotificationsViewModel,
     teamViewModel: TeamAdminViewModel,
     agencySettingsViewModel: AgencySettingsViewModel,
     onRefreshMfa: () -> Unit,
@@ -293,6 +371,15 @@ fun AgencyApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val userRole = userProfile?.role ?: "client"
+    val visibleDrawerRoutes = remember(userRole) {
+        AgencyRoute.entries.filter { isRouteVisibleForRole(it, userRole) }
+    }
+    val bottomBarRoutes = remember(userRole) {
+        bottomBarRoutesForRole(userRole)
+    }
+    val startDestination = remember(userRole) {
+        startRouteForRole(userRole).route
+    }
 
     val resolvedFeedback = feedbackMessageRes?.let { stringResource(it) }
     LaunchedEffect(feedbackMessageRes, resolvedFeedback) {
@@ -303,10 +390,12 @@ fun AgencyApp(
     }
 
     val navigateTo: (AgencyRoute) -> Unit = { target ->
-        navController.navigate(target.route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
+        if (isRouteVisibleForRole(target, userRole)) {
+            navController.navigate(target.route) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
         }
         scope.launch { drawerState.close() }
     }
@@ -366,6 +455,26 @@ fun AgencyApp(
                             }
                         },
                         actions = {
+                            val unreadNotifCount by notificationsViewModel.unreadCount.collectAsStateWithLifecycle()
+                            IconButton(
+                                onClick = { navigateTo(AgencyRoute.NOTIFICATIONS) },
+                                modifier = Modifier.testTag("topbar_notifications_button")
+                            ) {
+                                BadgedBox(
+                                    badge = {
+                                        if (unreadNotifCount > 0) {
+                                            Badge {
+                                                Text(if (unreadNotifCount > 99) "99+" else unreadNotifCount.toString())
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Notifications,
+                                        contentDescription = stringResource(R.string.nav_notifications)
+                                    )
+                                }
+                            }
                             LanguageQuickToggle(
                                 currentLanguage = preferences.language,
                                 onToggle = onLanguageChange,
@@ -377,7 +486,7 @@ fun AgencyApp(
                 bottomBar = {
                     if (!isExpanded) {
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            AgencyRoute.entries.filter { it.showInBottomBar }.forEach { dest ->
+                            bottomBarRoutes.forEach { dest ->
                                 val selected = currentDestination?.hierarchy?.any {
                                     it.route == dest.route
                                 } == true
@@ -406,17 +515,90 @@ fun AgencyApp(
             ) { innerPadding ->
                 NavHost(
                     navController = navController,
-                    startDestination = AgencyRoute.OVERVIEW.route,
+                    startDestination = startDestination,
                     modifier = Modifier.fillMaxSize().padding(innerPadding)
                 ) {
                     composable(AgencyRoute.OVERVIEW.route) {
+                        val leadsState by crmViewModel.leadsState.collectAsStateWithLifecycle()
+                        val projectsState by projectsViewModel.projectsState.collectAsStateWithLifecycle()
+                        val tasksState by tasksViewModel.tasksState.collectAsStateWithLifecycle()
+                        val attendanceState by hrViewModel.attendanceState.collectAsStateWithLifecycle()
+                        val leaveState by hrViewModel.leaveState.collectAsStateWithLifecycle()
+                        val invoices by portalViewModel.invoices.collectAsStateWithLifecycle()
+                        val conversations by messagesViewModel.conversations.collectAsStateWithLifecycle()
+                        val unreadThreads by messagesViewModel.unreadThreadCount.collectAsStateWithLifecycle()
+
+                        val metrics = remember(
+                            leadsState, projectsState, tasksState,
+                            attendanceState, leaveState, invoices,
+                            conversations, unreadThreads
+                        ) {
+                            val today = todayIsoDateIst()
+                            val leads = (leadsState as? CrmListState.Ready)?.items.orEmpty().filterNot { it.isArchived }
+                            val projects = (projectsState as? CrmListState.Ready)?.items.orEmpty().filterNot { it.isArchived }
+                            val tasks = (tasksState as? CrmListState.Ready)?.items.orEmpty().filterNot { it.isArchived }
+                            val attendance = (attendanceState as? CrmListState.Ready)?.items.orEmpty()
+                            val leaves = (leaveState as? CrmListState.Ready)?.items.orEmpty()
+
+                            val activeLeads = leads.filter { it.stage != "won" && it.stage != "lost" }
+                            val activeProjects = projects.filter { it.status != "completed" && it.status != "cancelled" }
+                            val openTasks = tasks.filter {
+                                val st = TaskStatus.fromWire(it.status)
+                                st != TaskStatus.COMPLETED && st != TaskStatus.CANCELLED
+                            }
+                            val doneTasks = tasks.count { TaskStatus.fromWire(it.status) == TaskStatus.COMPLETED }
+                            val overdueTasks = tasks.count { isTaskOverdue(it.deadline, it.status, today) }
+                            val todayAtt = attendance.filter { it.workDate == today }
+                            val validInvoices = invoices.filter { it.status != "cancelled" && it.status != "draft" }
+                            val totalInvoiced = validInvoices.sumOf { it.totalPaise }
+                            val totalCollected = validInvoices.sumOf { it.paidPaise }
+                            val totalUnpaid = (totalInvoiced - totalCollected).coerceAtLeast(0L)
+                            val overdueInvoices = validInvoices.count {
+                                it.dueDate.isNotBlank() && it.dueDate < today && it.paidPaise < it.totalPaise
+                            }
+
+                            DashboardMetrics(
+                                activeLeads = activeLeads.size,
+                                wonLeads = leads.count { it.stage == "won" },
+                                pipelineValuePaise = activeLeads.sumOf { it.estimatedValuePaise },
+                                stageCounts = leads.groupingBy { it.stage }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value },
+                                activeProjects = activeProjects.size,
+                                avgProjectProgress = if (activeProjects.isNotEmpty()) {
+                                    (activeProjects.sumOf { it.progressPercent } / activeProjects.size).toInt()
+                                } else 0,
+                                projectStatusCounts = projects.groupingBy { it.status }.eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value },
+                                openTasks = openTasks.size,
+                                doneTasks = doneTasks,
+                                overdueTasks = overdueTasks,
+                                todayPresent = todayAtt.size,
+                                todayLate = todayAtt.count { it.isLate },
+                                pendingLeaves = leaves.count { it.status == "pending" },
+                                totalInvoicedPaise = totalInvoiced,
+                                totalCollectedPaise = totalCollected,
+                                totalUnpaidPaise = totalUnpaid,
+                                overdueInvoices = overdueInvoices,
+                                totalThreads = conversations.size,
+                                unreadThreads = unreadThreads
+                            )
+                        }
+
                         OverviewScreen(
-                            healthResult = uiState.healthResult,
-                            backendAuthResult = backendAuthResult,
                             userEmail = userEmail,
                             userRole = userRole,
-                            onConfigureServer = { navigateTo(AgencyRoute.SERVER) },
-                            onViewAccessMatrix = { navigateTo(AgencyRoute.ACCESS) },
+                            metrics = metrics,
+                            canSeeCrm = isRouteVisibleForRole(AgencyRoute.CRM, userRole),
+                            canSeeProjects = isRouteVisibleForRole(AgencyRoute.PROJECTS, userRole),
+                            canSeeTasks = isRouteVisibleForRole(AgencyRoute.TASKS, userRole),
+                            canSeePeople = isRouteVisibleForRole(AgencyRoute.PEOPLE, userRole),
+                            canSeeBilling = portalViewModel.canViewBilling,
+                            canSeePortal = isRouteVisibleForRole(AgencyRoute.PORTAL, userRole),
+                            canSeeAdvisor = isRouteVisibleForRole(AgencyRoute.ADVISOR, userRole),
+                            onOpenCrm = { navigateTo(AgencyRoute.CRM) },
+                            onOpenProjects = { navigateTo(AgencyRoute.PROJECTS) },
+                            onOpenTasks = { navigateTo(AgencyRoute.TASKS) },
+                            onOpenPeople = { navigateTo(AgencyRoute.PEOPLE) },
+                            onOpenPortal = { navigateTo(AgencyRoute.PORTAL) },
+                            onOpenMessages = { navigateTo(AgencyRoute.MESSAGES) },
                             onOpenAdvisor = { navigateTo(AgencyRoute.ADVISOR) }
                         )
                     }
@@ -440,6 +622,12 @@ fun AgencyApp(
                     }
                     composable(AgencyRoute.MESSAGES.route) {
                         MessagesScreen(viewModel = messagesViewModel)
+                    }
+                    composable(AgencyRoute.DOCUMENTS.route) {
+                        DocumentsScreen(viewModel = documentsViewModel)
+                    }
+                    composable(AgencyRoute.NOTIFICATIONS.route) {
+                        NotificationsScreen(viewModel = notificationsViewModel)
                     }
                     composable(AgencyRoute.TEAM.route) {
                         val inviteForm by teamViewModel.inviteForm.collectAsStateWithLifecycle()
@@ -519,6 +707,7 @@ fun AgencyApp(
                             userEmail = userEmail,
                             userRole = userRole,
                             backendAuthResult = backendAuthResult,
+                            healthResult = uiState.healthResult,
                             sessionTimeoutMinutes = sessionTimeoutMinutes,
                             remainingMinutes = remainingMinutes,
                             requireMfaForAdmins = requireMfaForAdmins,
@@ -527,6 +716,8 @@ fun AgencyApp(
                             onRemoveMfaFactor = onRemoveMfaFactor,
                             onOpenAgencySettings = { navigateTo(AgencyRoute.AGENCY_SETTINGS) },
                             onOpenTeamAdmin = { navigateTo(AgencyRoute.TEAM) },
+                            onConfigureServer = { navigateTo(AgencyRoute.SERVER) },
+                            onViewAccessMatrix = { navigateTo(AgencyRoute.ACCESS) },
                             onLanguageChange = onLanguageChange,
                             onThemeChange = onThemeChange,
                             onSignOut = onSignOut
@@ -544,6 +735,7 @@ fun AgencyApp(
                         drawerContainerColor = MaterialTheme.colorScheme.surface
                     ) {
                         DrawerContent(
+                            routes = visibleDrawerRoutes,
                             currentRoute = currentDestination?.route,
                             userEmail = userEmail,
                             userRole = userRole,
@@ -563,6 +755,7 @@ fun AgencyApp(
                         drawerContainerColor = MaterialTheme.colorScheme.surface
                     ) {
                         DrawerContent(
+                            routes = visibleDrawerRoutes,
                             currentRoute = currentDestination?.route,
                             userEmail = userEmail,
                             userRole = userRole,
@@ -582,6 +775,7 @@ fun AgencyApp(
 
 @Composable
 private fun DrawerContent(
+    routes: List<AgencyRoute>,
     currentRoute: String?,
     userEmail: String?,
     userRole: String?,
@@ -622,7 +816,7 @@ private fun DrawerContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        AgencyRoute.entries.forEach { dest ->
+        routes.forEach { dest ->
             val selected = currentRoute == dest.route
             NavigationDrawerItem(
                 label = { Text(stringResource(dest.labelRes)) },
@@ -640,37 +834,39 @@ private fun DrawerContent(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        if ((userRole == "owner" || userRole == "administrator") && RoleCatalog.upcomingModules.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
 
-        Text(
-            text = stringResource(R.string.nav_upcoming_label),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        RoleCatalog.upcomingModules.forEach { modRes ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.LockClock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = stringResource(modRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                )
+            Text(
+                text = stringResource(R.string.nav_upcoming_label),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            RoleCatalog.upcomingModules.forEach { modRes ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LockClock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(modRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    )
+                }
             }
         }
 

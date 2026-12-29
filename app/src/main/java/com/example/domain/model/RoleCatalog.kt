@@ -112,7 +112,6 @@ object RoleCatalog {
     )
 
     val upcomingModules: List<Int> = listOf(
-        R.string.module_dashboard,
         R.string.module_finance,
         R.string.module_reports
     )

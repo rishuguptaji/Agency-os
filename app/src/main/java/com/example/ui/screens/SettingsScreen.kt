@@ -18,16 +18,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Business
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.CreditCardOff
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockReset
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Policy
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -55,8 +66,10 @@ import com.example.data.preferences.AppLanguage
 import com.example.data.preferences.ClientPreferences
 import com.example.data.preferences.ThemeMode
 import com.example.data.remote.BackendAuthResult
+import com.example.data.remote.HealthCheckResult
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.InfoBulletRow
+import com.example.ui.components.InfraStatusCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalAgencyStatusColors
@@ -68,6 +81,7 @@ fun SettingsScreen(
     userEmail: String?,
     userRole: String?,
     backendAuthResult: BackendAuthResult,
+    healthResult: HealthCheckResult,
     sessionTimeoutMinutes: Long,
     remainingMinutes: Long,
     requireMfaForAdmins: Boolean,
@@ -76,6 +90,8 @@ fun SettingsScreen(
     onRemoveMfaFactor: (String) -> Unit,
     onOpenAgencySettings: () -> Unit,
     onOpenTeamAdmin: () -> Unit,
+    onConfigureServer: () -> Unit,
+    onViewAccessMatrix: () -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onSignOut: () -> Unit,
@@ -84,6 +100,9 @@ fun SettingsScreen(
     val statusColors = LocalAgencyStatusColors.current
     val scope = rememberCoroutineScope()
     var resetFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var showChecklist by remember { mutableStateOf(false) }
+    val resetFailedMsg = stringResource(R.string.settings_reset_failed)
+    val isPrivilegedAdmin = userRole == "owner" || userRole == "administrator"
 
     val backendStatusText = when (backendAuthResult) {
         is BackendAuthResult.Verified -> stringResource(R.string.auth_backend_verified)
@@ -156,13 +175,15 @@ fun SettingsScreen(
                                 tone = backendBadgeTone
                             )
                         }
-                        OutlinedButton(
-                            onClick = onOpenAgencySettings,
-                            modifier = Modifier.fillMaxWidth().testTag("settings_open_agency_button")
-                        ) {
-                            Icon(Icons.Outlined.Business, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(stringResource(R.string.settings_open_agency))
+                        if (userRole == "owner" || userRole == "administrator" || userRole == "accountant") {
+                            OutlinedButton(
+                                onClick = onOpenAgencySettings,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_open_agency_button")
+                            ) {
+                                Icon(Icons.Outlined.Business, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.settings_open_agency))
+                            }
                         }
                         if (userRole == "owner" || userRole == "administrator") {
                             OutlinedButton(
@@ -260,7 +281,7 @@ fun SettingsScreen(
                                             resetFeedback = if (res.isSuccess) {
                                                 true to sentMsg
                                             } else {
-                                                false to (res.exceptionOrNull()?.localizedMessage ?: "Reset failed.")
+                                                false to (res.exceptionOrNull()?.localizedMessage ?: resetFailedMsg)
                                             }
                                         }
                                     },
@@ -412,6 +433,157 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                    }
+                }
+            }
+
+            // System & Deployment Checklist (Owner & Administrator only)
+            if (isPrivilegedAdmin) {
+                item {
+                    val (apiStatusLabel, apiTone, apiDesc) = when {
+                        backendAuthResult is BackendAuthResult.Verified -> Triple(
+                            stringResource(R.string.status_connected),
+                            BadgeTone.SUCCESS,
+                            stringResource(R.string.auth_backend_verified)
+                        )
+                        backendAuthResult is BackendAuthResult.Error -> Triple(
+                            stringResource(R.string.status_error),
+                            BadgeTone.ERROR,
+                            stringResource(R.string.auth_backend_error, backendAuthResult.message)
+                        )
+                        healthResult is HealthCheckResult.Checking -> Triple(
+                            stringResource(R.string.status_checking),
+                            BadgeTone.READY,
+                            stringResource(R.string.infra_api_desc_none)
+                        )
+                        healthResult is HealthCheckResult.Connected -> Triple(
+                            stringResource(R.string.status_connected),
+                            BadgeTone.SUCCESS,
+                            stringResource(R.string.infra_api_desc_ok, healthResult.latencyMs)
+                        )
+                        healthResult is HealthCheckResult.Error -> Triple(
+                            stringResource(R.string.status_error),
+                            BadgeTone.ERROR,
+                            stringResource(R.string.infra_api_desc_err, healthResult.url)
+                        )
+                        else -> Triple(
+                            stringResource(R.string.status_not_configured),
+                            BadgeTone.WARNING,
+                            stringResource(R.string.auth_backend_not_configured)
+                        )
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            InfoBulletRow(
+                                icon = Icons.Outlined.Code,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                title = stringResource(R.string.settings_system_title),
+                                subtitle = stringResource(R.string.settings_system_desc)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onConfigureServer,
+                                    modifier = Modifier.weight(1f).testTag("settings_open_server_button")
+                                ) {
+                                    Icon(Icons.Outlined.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.settings_system_open_server), maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onViewAccessMatrix,
+                                    modifier = Modifier.weight(1f).testTag("settings_open_access_button")
+                                ) {
+                                    Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.settings_system_open_access), maxLines = 1)
+                                }
+                            }
+                            TextButton(
+                                onClick = { showChecklist = !showChecklist },
+                                modifier = Modifier.testTag("settings_toggle_checklist_button")
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (showChecklist) R.string.settings_system_hide
+                                        else R.string.settings_system_show
+                                    )
+                                )
+                            }
+                            if (showChecklist) {
+                                InfraStatusCard(
+                                    icon = Icons.Outlined.Public,
+                                    title = stringResource(R.string.infra_api_title),
+                                    description = apiDesc,
+                                    statusLabel = apiStatusLabel,
+                                    tone = apiTone,
+                                    onClick = onConfigureServer
+                                )
+                                InfraStatusCard(
+                                    icon = Icons.Outlined.Lock,
+                                    title = stringResource(R.string.infra_auth_title),
+                                    description = stringResource(
+                                        R.string.infra_firebase_auth_ok,
+                                        userEmail ?: stringResource(R.string.server_result_unknown)
+                                    ),
+                                    statusLabel = stringResource(R.string.status_connected),
+                                    tone = BadgeTone.SUCCESS
+                                )
+                                InfraStatusCard(
+                                    icon = Icons.Outlined.Storage,
+                                    title = stringResource(R.string.infra_sql_title),
+                                    description = stringResource(R.string.infra_sql_desc),
+                                    statusLabel = stringResource(R.string.status_blocked_env),
+                                    tone = BadgeTone.INFO
+                                )
+                                InfraStatusCard(
+                                    icon = Icons.Outlined.CloudOff,
+                                    title = stringResource(R.string.infra_storage_title),
+                                    description = stringResource(R.string.infra_storage_desc),
+                                    statusLabel = stringResource(R.string.status_not_configured),
+                                    tone = BadgeTone.WARNING
+                                )
+                                InfraStatusCard(
+                                    icon = Icons.Outlined.Email,
+                                    title = stringResource(R.string.infra_email_title),
+                                    description = stringResource(R.string.infra_email_desc),
+                                    statusLabel = stringResource(R.string.status_not_configured),
+                                    tone = BadgeTone.INFO
+                                )
+                                InfraStatusCard(
+                                    icon = Icons.Outlined.CreditCardOff,
+                                    title = stringResource(R.string.infra_payments_title),
+                                    description = stringResource(R.string.infra_payments_desc),
+                                    statusLabel = stringResource(R.string.status_not_configured),
+                                    tone = BadgeTone.INFO
+                                )
+                                InfraStatusCard(
+                                    icon = Icons.Outlined.NotificationsOff,
+                                    title = stringResource(R.string.infra_fcm_title),
+                                    description = stringResource(R.string.infra_fcm_desc),
+                                    statusLabel = stringResource(R.string.status_not_configured),
+                                    tone = BadgeTone.INFO
+                                )
+                                InfraStatusCard(
+                                    icon = Icons.Outlined.Psychology,
+                                    title = stringResource(R.string.infra_ai_title),
+                                    description = stringResource(R.string.infra_ai_ready),
+                                    statusLabel = stringResource(R.string.status_ready),
+                                    tone = BadgeTone.READY
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(stringResource(R.string.sql_migration_001), style = MaterialTheme.typography.bodySmall)
+                                Text(stringResource(R.string.sql_migration_002), style = MaterialTheme.typography.bodySmall)
+                                Text(stringResource(R.string.sql_doc_rbac), style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,8 +23,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -71,6 +75,7 @@ import com.example.data.firestore.ConversationKind
 import com.example.data.firestore.ConversationMessageDoc
 import com.example.data.firestore.ProjectDoc
 import com.example.ui.state.MessagesViewModel
+import com.example.ui.state.StaffParticipantOption
 
 @Composable
 fun MessagesScreen(viewModel: MessagesViewModel) {
@@ -81,6 +86,7 @@ fun MessagesScreen(viewModel: MessagesViewModel) {
     val filter by viewModel.kindFilter.collectAsStateWithLifecycle()
     val clients by viewModel.clients.collectAsStateWithLifecycle()
     val projects by viewModel.projects.collectAsStateWithLifecycle()
+    val staffOptions by viewModel.staffParticipants.collectAsStateWithLifecycle()
     val banner by viewModel.banner.collectAsStateWithLifecycle()
     val isSending by viewModel.isSending.collectAsStateWithLifecycle()
 
@@ -94,6 +100,10 @@ fun MessagesScreen(viewModel: MessagesViewModel) {
         }
     }
 
+    val resolvedBanner = banner?.let { b ->
+        (b.messageRes?.let { stringResource(it) } ?: b.rawMessage.orEmpty()) to b.isError
+    }
+
     if (activeConv != null) {
         BackHandler { viewModel.closeConversation() }
         ConversationDetailPane(
@@ -102,8 +112,8 @@ fun MessagesScreen(viewModel: MessagesViewModel) {
             currentUserId = viewModel.currentUserId,
             isClient = viewModel.isClient,
             isSending = isSending,
-            bannerMessage = banner?.message,
-            bannerIsError = banner?.isError == true,
+            bannerMessage = resolvedBanner?.first,
+            bannerIsError = resolvedBanner?.second == true,
             onDismissBanner = viewModel::clearBanner,
             onBack = viewModel::closeConversation,
             onSend = { body, isInternal, fileTitle, fileUrl, onSent ->
@@ -156,9 +166,9 @@ fun MessagesScreen(viewModel: MessagesViewModel) {
                 }
             }
 
-            banner?.let { msg ->
+            resolvedBanner?.let { (text, isErr) ->
                 Surface(
-                    color = if (msg.isError) MaterialTheme.colorScheme.errorContainer
+                    color = if (isErr) MaterialTheme.colorScheme.errorContainer
                     else MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     shape = MaterialTheme.shapes.medium
@@ -168,7 +178,7 @@ fun MessagesScreen(viewModel: MessagesViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(msg.message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         TextButton(onClick = viewModel::clearBanner) { Text(stringResource(R.string.crm_close)) }
                     }
                 }
@@ -217,9 +227,10 @@ fun MessagesScreen(viewModel: MessagesViewModel) {
         CreateConversationDialog(
             projects = projects,
             clients = clients,
+            staffOptions = staffOptions,
             onDismiss = { showNewRoom = false },
-            onCreate = { kind, title, project, client ->
-                viewModel.createConversation(kind, title, project, client) {
+            onCreate = { kind, title, project, client, extraParticipants ->
+                viewModel.createConversation(kind, title, project, client, extraParticipants) {
                     showNewRoom = false
                 }
             }
@@ -228,16 +239,19 @@ fun MessagesScreen(viewModel: MessagesViewModel) {
 }
 
 @Composable
+private fun kindLabel(kind: ConversationKind): String = when (kind) {
+    ConversationKind.INTERNAL -> stringResource(R.string.msg_kind_internal)
+    ConversationKind.PROJECT -> stringResource(R.string.msg_kind_project)
+    ConversationKind.CLIENT -> stringResource(R.string.msg_kind_client)
+}
+
+@Composable
 private fun ConversationListCard(
     conversation: ConversationDoc,
     isUnread: Boolean,
     onClick: () -> Unit
 ) {
-    val kindLabelRes = when (ConversationKind.fromWire(conversation.kind)) {
-        ConversationKind.INTERNAL -> R.string.msg_filter_internal
-        ConversationKind.PROJECT -> R.string.msg_filter_project
-        ConversationKind.CLIENT -> R.string.msg_filter_client
-    }
+    val label = kindLabel(ConversationKind.fromWire(conversation.kind))
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -278,7 +292,7 @@ private fun ConversationListCard(
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = stringResource(kindLabelRes),
+                        text = label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -324,6 +338,7 @@ private fun ConversationDetailPane(
     var showAttach by remember { mutableStateOf(false) }
     var fileTitle by remember { mutableStateOf("") }
     var fileUrl by remember { mutableStateOf("") }
+    val convKindLabel = kindLabel(ConversationKind.fromWire(conversation.kind))
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -335,7 +350,11 @@ private fun ConversationDetailPane(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(conversation.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(conversation.kind.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    "$convKindLabel · ${stringResource(R.string.msg_participants_count, conversation.participantUids.size)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
         HorizontalDivider()
@@ -507,30 +526,36 @@ private fun MessageBubble(msg: ConversationMessageDoc, isMine: Boolean, onOpenUr
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateConversationDialog(
     projects: List<ProjectDoc>,
     clients: List<ClientDoc>,
+    staffOptions: List<StaffParticipantOption>,
     onDismiss: () -> Unit,
-    onCreate: (ConversationKind, String, ProjectDoc?, ClientDoc?) -> Unit
+    onCreate: (ConversationKind, String, ProjectDoc?, ClientDoc?, Set<String>) -> Unit
 ) {
     var kind by remember { mutableStateOf(ConversationKind.INTERNAL) }
     var title by remember { mutableStateOf("") }
     var selectedProject by remember { mutableStateOf<ProjectDoc?>(projects.firstOrNull()) }
     var selectedClient by remember { mutableStateOf<ClientDoc?>(clients.firstOrNull()) }
+    var selectedStaffUids by remember { mutableStateOf(setOf<String>()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.msg_new_room)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(stringResource(R.string.msg_room_kind_label), style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(ConversationKind.entries) { k ->
                         FilterChip(
                             selected = kind == k,
                             onClick = { kind = k },
-                            label = { Text(k.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                            label = { Text(kindLabel(k)) }
                         )
                     }
                 }
@@ -563,13 +588,45 @@ private fun CreateConversationDialog(
                         }
                     }
                 }
+                Text(stringResource(R.string.msg_participants_label), style = MaterialTheme.typography.labelMedium)
+                if (staffOptions.isEmpty()) {
+                    Text(
+                        stringResource(R.string.msg_participants_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        staffOptions.forEach { staff ->
+                            val picked = staff.uid in selectedStaffUids
+                            FilterChip(
+                                selected = picked,
+                                onClick = {
+                                    selectedStaffUids = if (picked) selectedStaffUids - staff.uid
+                                    else selectedStaffUids + staff.uid
+                                },
+                                label = {
+                                    Text(
+                                        text = staff.name,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier.testTag("msg_pick_staff_${staff.uid}")
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(2.dp))
             }
         },
         confirmButton = {
             Button(
                 enabled = title.isNotBlank(),
-                onClick = { onCreate(kind, title, selectedProject, selectedClient) },
+                onClick = { onCreate(kind, title, selectedProject, selectedClient, selectedStaffUids) },
                 modifier = Modifier.testTag("msg_create_room_confirm")
             ) { Text(stringResource(R.string.crm_save)) }
         },

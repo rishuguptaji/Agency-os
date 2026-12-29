@@ -30,6 +30,8 @@ import { Phase5Service } from "./services/phase5Service.ts";
 import { createPhase5Router } from "./routes/phase5Routes.ts";
 import { Phase7Service } from "./services/phase7Service.ts";
 import { createPhase7Router } from "./routes/phase7Routes.ts";
+import { Phase9Service } from "./services/phase9Service.ts";
+import { createPhase9Router } from "./routes/phase9Routes.ts";
 
 export interface AppDependencies {
   config: ServerConfig;
@@ -41,6 +43,7 @@ export interface AppDependencies {
   phase4Service?: Phase4Service;
   phase5Service?: Phase5Service;
   phase7Service?: Phase7Service;
+  phase9Service?: Phase9Service;
 }
 
 export function createApp(deps: AppDependencies): Express {
@@ -138,6 +141,10 @@ export function createApp(deps: AppDependencies): Express {
     app.use("/api/v1", authRateLimiter, createPhase7Router(deps.authService, deps.phase7Service));
   }
 
+  if (deps.phase9Service) {
+    app.use("/api/v1", authRateLimiter, createPhase9Router(deps.authService, deps.phase9Service));
+  }
+
   app.use(errorHandler());
   return app;
 }
@@ -156,6 +163,8 @@ export {
   createPhase5Router,
   Phase7Service,
   createPhase7Router,
+  Phase9Service,
+  createPhase9Router,
   PgAuthRepository,
   FirebaseTokenVerifier,
   requireAuth,

@@ -3,9 +3,12 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,105 +22,96 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.CreditCardOff
-import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material.icons.outlined.FolderSpecial
-import androidx.compose.material.icons.outlined.HistoryEdu
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Contacts
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Storage
-import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.Work
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.remote.BackendAuthResult
-import com.example.data.remote.HealthCheckResult
-import com.example.ui.components.BadgeTone
-import com.example.ui.components.InfoBulletRow
-import com.example.ui.components.InfraStatusCard
+import com.example.data.firestore.formatInrFromPaise
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.LocalAgencyStatusColors
 
+data class DashboardMetrics(
+    val activeLeads: Int = 0,
+    val wonLeads: Int = 0,
+    val pipelineValuePaise: Long = 0L,
+    val stageCounts: List<Pair<String, Int>> = emptyList(),
+    val activeProjects: Int = 0,
+    val avgProjectProgress: Int = 0,
+    val projectStatusCounts: List<Pair<String, Int>> = emptyList(),
+    val openTasks: Int = 0,
+    val doneTasks: Int = 0,
+    val overdueTasks: Int = 0,
+    val todayPresent: Int = 0,
+    val todayLate: Int = 0,
+    val pendingLeaves: Int = 0,
+    val totalInvoicedPaise: Long = 0L,
+    val totalCollectedPaise: Long = 0L,
+    val totalUnpaidPaise: Long = 0L,
+    val overdueInvoices: Int = 0,
+    val totalThreads: Int = 0,
+    val unreadThreads: Int = 0
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OverviewScreen(
-    healthResult: HealthCheckResult,
-    backendAuthResult: BackendAuthResult,
     userEmail: String?,
-    userRole: String?,
-    onConfigureServer: () -> Unit,
-    onViewAccessMatrix: () -> Unit,
+    userRole: String,
+    metrics: DashboardMetrics,
+    canSeeCrm: Boolean,
+    canSeeProjects: Boolean,
+    canSeeTasks: Boolean,
+    canSeePeople: Boolean,
+    canSeeBilling: Boolean,
+    canSeePortal: Boolean,
+    canSeeAdvisor: Boolean,
+    onOpenCrm: () -> Unit,
+    onOpenProjects: () -> Unit,
+    onOpenTasks: () -> Unit,
+    onOpenPeople: () -> Unit,
+    onOpenPortal: () -> Unit,
+    onOpenMessages: () -> Unit,
     onOpenAdvisor: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val statusColors = LocalAgencyStatusColors.current
 
-    val (apiStatusLabel, apiTone, apiDesc) = when {
-        backendAuthResult is BackendAuthResult.Verified -> Triple(
-            stringResource(R.string.status_connected),
-            BadgeTone.SUCCESS,
-            stringResource(R.string.auth_backend_verified)
-        )
-        backendAuthResult is BackendAuthResult.Error -> Triple(
-            stringResource(R.string.status_error),
-            BadgeTone.ERROR,
-            stringResource(R.string.auth_backend_error, backendAuthResult.message)
-        )
-        healthResult is HealthCheckResult.Checking -> Triple(
-            stringResource(R.string.status_checking),
-            BadgeTone.READY,
-            stringResource(R.string.infra_api_desc_none)
-        )
-        healthResult is HealthCheckResult.Connected -> Triple(
-            stringResource(R.string.status_connected),
-            BadgeTone.SUCCESS,
-            stringResource(R.string.infra_api_desc_ok, healthResult.latencyMs)
-        )
-        healthResult is HealthCheckResult.Error -> Triple(
-            stringResource(R.string.status_error),
-            BadgeTone.ERROR,
-            stringResource(R.string.infra_api_desc_err, healthResult.url)
-        )
-        else -> Triple(
-            stringResource(R.string.status_not_configured),
-            BadgeTone.WARNING,
-            stringResource(R.string.auth_backend_not_configured)
-        )
-    }
-
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 840.dp),
+                .widthIn(max = 880.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Hero welcome banner
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -163,230 +157,270 @@ fun OverviewScreen(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
-                                if (!userRole.isNullOrBlank()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = statusColors.success.copy(alpha = 0.28f)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.auth_role_badge, userRole),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = statusColors.onHero,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                        )
-                                    }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = statusColors.success.copy(alpha = 0.28f)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.auth_role_badge, userRole),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statusColors.onHero,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
                                 }
                             }
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = stringResource(R.string.overview_hero_title),
-                                style = MaterialTheme.typography.headlineLarge,
+                                text = stringResource(R.string.dash_greeting),
+                                style = MaterialTheme.typography.headlineMedium,
                                 color = statusColors.onHero
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = stringResource(R.string.overview_hero_subtitle),
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = userEmail?.takeIf { it.isNotBlank() }?.let {
+                                    "${stringResource(R.string.dash_subtitle)} ($it)"
+                                } ?: stringResource(R.string.dash_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = statusColors.onHero.copy(alpha = 0.86f)
                             )
-                            Spacer(modifier = Modifier.height(18.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Button(
-                                    onClick = onConfigureServer,
-                                    modifier = Modifier.testTag("overview_configure_server_button"),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.overview_cta_configure),
-                                        maxLines = 1
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = onViewAccessMatrix,
-                                    modifier = Modifier.testTag("overview_view_roles_button"),
-                                    border = BorderStroke(1.dp, statusColors.onHero.copy(alpha = 0.45f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = statusColors.onHero
-                                    )
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.overview_cta_access),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
                         }
                     }
                 }
             }
 
+            // Quick Actions
             item {
-                SectionHeader(
-                    title = stringResource(R.string.overview_section_infra),
-                    subtitle = stringResource(R.string.overview_section_infra_desc),
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    InfraStatusCard(
-                        icon = Icons.Outlined.Public,
-                        title = stringResource(R.string.infra_api_title),
-                        description = apiDesc,
-                        statusLabel = apiStatusLabel,
-                        tone = apiTone,
-                        modifier = Modifier.testTag("infra_api_card"),
-                        onClick = onConfigureServer
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.dash_section_quick),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    InfraStatusCard(
-                        icon = Icons.Outlined.Lock,
-                        title = stringResource(R.string.infra_auth_title),
-                        description = stringResource(
-                            R.string.infra_firebase_auth_ok,
-                            userEmail ?: stringResource(R.string.server_result_unknown)
-                        ),
-                        statusLabel = stringResource(R.string.status_connected),
-                        tone = BadgeTone.SUCCESS,
-                        modifier = Modifier.testTag("infra_auth_card")
-                    )
-                    InfraStatusCard(
-                        icon = Icons.Outlined.Storage,
-                        title = "Cloud Firestore",
-                        description = stringResource(R.string.infra_firestore_ok),
-                        statusLabel = stringResource(R.string.status_connected),
-                        tone = BadgeTone.SUCCESS,
-                        modifier = Modifier.testTag("infra_firestore_card")
-                    )
-                    InfraStatusCard(
-                        icon = Icons.Outlined.Psychology,
-                        title = stringResource(R.string.infra_ai_title),
-                        description = stringResource(R.string.infra_ai_ready),
-                        statusLabel = stringResource(R.string.status_ready),
-                        tone = BadgeTone.READY,
-                        modifier = Modifier.testTag("infra_ai_card"),
-                        onClick = onOpenAdvisor
-                    )
-                    InfraStatusCard(
-                        icon = Icons.Outlined.Storage,
-                        title = stringResource(R.string.infra_sql_title),
-                        description = stringResource(R.string.infra_sql_desc),
-                        statusLabel = stringResource(R.string.status_blocked_env),
-                        tone = BadgeTone.INFO
-                    )
-                    InfraStatusCard(
-                        icon = Icons.Outlined.CloudOff,
-                        title = stringResource(R.string.infra_storage_title),
-                        description = stringResource(R.string.infra_storage_desc),
-                        statusLabel = stringResource(R.string.status_not_configured),
-                        tone = BadgeTone.WARNING
-                    )
-                    InfraStatusCard(
-                        icon = Icons.Outlined.Email,
-                        title = stringResource(R.string.infra_email_title),
-                        description = stringResource(R.string.infra_email_desc),
-                        statusLabel = stringResource(R.string.status_not_configured),
-                        tone = BadgeTone.INFO
-                    )
-                    InfraStatusCard(
-                        icon = Icons.Outlined.CreditCardOff,
-                        title = stringResource(R.string.infra_payments_title),
-                        description = stringResource(R.string.infra_payments_desc),
-                        statusLabel = stringResource(R.string.status_not_configured),
-                        tone = BadgeTone.INFO
-                    )
-                    InfraStatusCard(
-                        icon = Icons.Outlined.NotificationsOff,
-                        title = stringResource(R.string.infra_fcm_title),
-                        description = stringResource(R.string.infra_fcm_desc),
-                        statusLabel = stringResource(R.string.status_not_configured),
-                        tone = BadgeTone.INFO
-                    )
-                }
-            }
-
-            item {
-                SectionHeader(
-                    title = stringResource(R.string.overview_section_migration),
-                    subtitle = stringResource(R.string.overview_section_migration_desc),
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        SqlArtifactRow(stringResource(R.string.sql_migration_001))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        SqlArtifactRow(stringResource(R.string.sql_migration_002))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        SqlArtifactRow(stringResource(R.string.sql_doc_rbac))
+                        if (canSeeCrm) {
+                            AssistChip(
+                                onClick = onOpenCrm,
+                                leadingIcon = { Icon(Icons.Outlined.Contacts, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(stringResource(R.string.dash_open_crm)) },
+                                modifier = Modifier.testTag("dash_quick_crm")
+                            )
+                        }
+                        if (canSeeProjects) {
+                            AssistChip(
+                                onClick = onOpenProjects,
+                                leadingIcon = { Icon(Icons.Outlined.Work, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(stringResource(R.string.dash_open_projects)) },
+                                modifier = Modifier.testTag("dash_quick_projects")
+                            )
+                        }
+                        if (canSeeTasks) {
+                            AssistChip(
+                                onClick = onOpenTasks,
+                                leadingIcon = { Icon(Icons.Outlined.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(stringResource(R.string.dash_open_tasks)) },
+                                modifier = Modifier.testTag("dash_quick_tasks")
+                            )
+                        }
+                        if (canSeePeople) {
+                            AssistChip(
+                                onClick = onOpenPeople,
+                                leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(stringResource(R.string.dash_open_people)) },
+                                modifier = Modifier.testTag("dash_quick_people")
+                            )
+                        }
+                        if (canSeePortal) {
+                            AssistChip(
+                                onClick = onOpenPortal,
+                                leadingIcon = { Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(stringResource(R.string.dash_open_portal)) },
+                                modifier = Modifier.testTag("dash_quick_portal")
+                            )
+                        }
+                        AssistChip(
+                            onClick = onOpenMessages,
+                            leadingIcon = { Icon(Icons.Outlined.Forum, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            label = { Text(stringResource(R.string.dash_open_messages)) },
+                            modifier = Modifier.testTag("dash_quick_messages")
+                        )
+                        if (canSeeAdvisor) {
+                            AssistChip(
+                                onClick = onOpenAdvisor,
+                                leadingIcon = { Icon(Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(stringResource(R.string.dash_open_advisor)) },
+                                modifier = Modifier.testTag("dash_quick_advisor")
+                            )
+                        }
                     }
                 }
             }
 
+            // Live KPI grid (2 columns via clean Rows)
             item {
-                SectionHeader(
-                    title = stringResource(R.string.overview_section_scope),
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (canSeeProjects) {
+                            DashboardKpiCard(
+                                icon = Icons.Outlined.Work,
+                                title = stringResource(R.string.dash_kpi_projects),
+                                value = metrics.activeProjects.toString(),
+                                subtitle = stringResource(R.string.dash_kpi_projects_sub, metrics.avgProjectProgress),
+                                accent = MaterialTheme.colorScheme.primary,
+                                onClick = onOpenProjects,
+                                modifier = Modifier.weight(1f).testTag("dash_kpi_projects")
+                            )
+                        }
+                        if (canSeeTasks) {
+                            DashboardKpiCard(
+                                icon = Icons.Outlined.TaskAlt,
+                                title = stringResource(R.string.dash_kpi_tasks_overdue),
+                                value = metrics.overdueTasks.toString(),
+                                subtitle = stringResource(R.string.dash_kpi_tasks_sub, metrics.openTasks, metrics.doneTasks),
+                                accent = if (metrics.overdueTasks > 0) statusColors.error else statusColors.success,
+                                onClick = onOpenTasks,
+                                modifier = Modifier.weight(1f).testTag("dash_kpi_tasks")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (canSeeCrm) {
+                            DashboardKpiCard(
+                                icon = Icons.Outlined.TrendingUp,
+                                title = stringResource(R.string.dash_kpi_pipeline),
+                                value = formatInrFromPaise(metrics.pipelineValuePaise),
+                                subtitle = stringResource(R.string.dash_kpi_leads_sub, metrics.activeLeads, metrics.wonLeads),
+                                accent = MaterialTheme.colorScheme.primary,
+                                onClick = onOpenCrm,
+                                modifier = Modifier.weight(1f).testTag("dash_kpi_pipeline")
+                            )
+                        }
+                        if (canSeePeople) {
+                            DashboardKpiCard(
+                                icon = Icons.Outlined.Badge,
+                                title = stringResource(R.string.dash_kpi_attendance),
+                                value = metrics.todayPresent.toString(),
+                                subtitle = stringResource(R.string.dash_kpi_attendance_sub, metrics.todayPresent, metrics.todayLate, metrics.pendingLeaves),
+                                accent = if (metrics.todayLate > 0) statusColors.warning else statusColors.success,
+                                onClick = onOpenPeople,
+                                modifier = Modifier.weight(1f).testTag("dash_kpi_attendance")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (canSeeBilling) {
+                            DashboardKpiCard(
+                                icon = Icons.Outlined.ReceiptLong,
+                                title = stringResource(R.string.dash_kpi_billing),
+                                value = formatInrFromPaise(metrics.totalUnpaidPaise),
+                                subtitle = stringResource(
+                                    R.string.dash_kpi_billing_sub,
+                                    formatInrFromPaise(metrics.totalCollectedPaise),
+                                    metrics.overdueInvoices
+                                ),
+                                accent = if (metrics.overdueInvoices > 0) statusColors.error else statusColors.warning,
+                                onClick = onOpenPortal,
+                                modifier = Modifier.weight(1f).testTag("dash_kpi_billing")
+                            )
+                        }
+                        DashboardKpiCard(
+                            icon = Icons.Outlined.Forum,
+                            title = stringResource(R.string.dash_kpi_messages),
+                            value = metrics.unreadThreads.toString(),
+                            subtitle = stringResource(R.string.dash_kpi_messages_sub, metrics.totalThreads),
+                            accent = if (metrics.unreadThreads > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            onClick = onOpenMessages,
+                            modifier = Modifier.weight(1f).testTag("dash_kpi_messages")
+                        )
+                    }
+                }
             }
 
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+            // Lead Conversion Funnel
+            if (canSeeCrm) {
+                item {
+                    SectionHeader(title = stringResource(R.string.dash_section_funnel))
+                }
+                item {
+                    DistributionCard(
+                        entries = metrics.stageCounts,
+                        emptyText = stringResource(R.string.dash_no_data),
+                        accent = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            // Project Health Summary
+            if (canSeeProjects) {
+                item {
+                    SectionHeader(title = stringResource(R.string.dash_section_projects))
+                }
+                item {
+                    DistributionCard(
+                        entries = metrics.projectStatusCounts,
+                        emptyText = stringResource(R.string.dash_no_data),
+                        accent = statusColors.success
+                    )
+                }
+            }
+
+            // Invoice Aging Summary
+            if (canSeeBilling) {
+                item {
+                    SectionHeader(title = stringResource(R.string.dash_section_billing))
+                }
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        InfoBulletRow(
-                            icon = Icons.Outlined.VerifiedUser,
-                            iconTint = statusColors.success,
-                            title = stringResource(R.string.guarantee_no_mock_title),
-                            subtitle = stringResource(R.string.guarantee_no_mock_desc)
-                        )
-                        InfoBulletRow(
-                            icon = Icons.Outlined.Schedule,
-                            iconTint = MaterialTheme.colorScheme.primary,
-                            title = stringResource(R.string.guarantee_utc_inr_title),
-                            subtitle = stringResource(R.string.guarantee_utc_inr_desc)
-                        )
-                        InfoBulletRow(
-                            icon = Icons.Outlined.HistoryEdu,
-                            iconTint = statusColors.warning,
-                            title = stringResource(R.string.guarantee_soft_archive_title),
-                            subtitle = stringResource(R.string.guarantee_soft_archive_desc)
-                        )
-                        InfoBulletRow(
-                            icon = Icons.Outlined.Security,
-                            iconTint = MaterialTheme.colorScheme.primary,
-                            title = stringResource(R.string.guarantee_client_iso_title),
-                            subtitle = stringResource(R.string.guarantee_client_iso_desc)
-                        )
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val ratio = if (metrics.totalInvoicedPaise > 0L) {
+                                (metrics.totalCollectedPaise.toFloat() / metrics.totalInvoicedPaise.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                BillingMiniStat(
+                                    label = stringResource(R.string.dash_billing_invoiced),
+                                    value = formatInrFromPaise(metrics.totalInvoicedPaise),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                BillingMiniStat(
+                                    label = stringResource(R.string.dash_billing_collected),
+                                    value = formatInrFromPaise(metrics.totalCollectedPaise),
+                                    color = statusColors.success
+                                )
+                                BillingMiniStat(
+                                    label = stringResource(R.string.dash_billing_unpaid),
+                                    value = formatInrFromPaise(metrics.totalUnpaidPaise),
+                                    color = if (metrics.overdueInvoices > 0) statusColors.error else statusColors.warning
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier.fillMaxWidth().height(8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -397,31 +431,124 @@ fun OverviewScreen(
 }
 
 @Composable
-private fun SqlArtifactRow(text: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+private fun DashboardKpiCard(
+    icon: ImageVector,
+    title: String,
+    value: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Code,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(12.dp))
+    }
+}
+
+@Composable
+private fun DistributionCard(
+    entries: List<Pair<String, Int>>,
+    emptyText: String,
+    accent: Color
+) {
+    val total = entries.sumOf { it.second }.coerceAtLeast(1)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (entries.isEmpty() || entries.all { it.second == 0 }) {
+                Text(
+                    text = emptyText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                entries.filter { it.second > 0 }.forEach { (label, count) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = label.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = count.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { (count.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                            color = accent,
+                            modifier = Modifier.fillMaxWidth().height(6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BillingMiniStat(label: String, value: String, color: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = color
         )
     }
 }
