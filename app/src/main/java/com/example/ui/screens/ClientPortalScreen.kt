@@ -11,9 +11,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -34,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.firestore.DeliverableDoc
 import com.example.data.firestore.InvoiceDoc
+import com.example.data.firestore.MilestoneDoc
 import com.example.ui.state.PortalViewModel
 
 @Composable
@@ -52,15 +59,26 @@ fun ClientPortalScreen(viewModel: PortalViewModel) {
     val invoices by viewModel.invoices.collectAsStateWithLifecycle()
     val payments by viewModel.payments.collectAsStateWithLifecycle()
     val banner by viewModel.banner.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(viewModel.isClient) { mutableIntStateOf(if (viewModel.isClient) 1 else 0) }
     var showEditContact by remember { mutableStateOf(false) }
     var showAddClientDoc by remember { mutableStateOf(false) }
     var showAddProjectDoc by remember { mutableStateOf(false) }
     var showAddRequirement by remember { mutableStateOf(false) }
+    var previewTarget by remember { mutableStateOf<DeliverableDoc?>(null) }
     var revisionTarget by remember { mutableStateOf<DeliverableDoc?>(null) }
+    var approveMilestoneTarget by remember { mutableStateOf<MilestoneDoc?>(null) }
     var showNewInvoice by remember { mutableStateOf(false) }
     var paymentTarget by remember { mutableStateOf<InvoiceDoc?>(null) }
+
+    val pendingReviewCount = remember(deliverables) {
+        deliverables.count { it.status == "submitted" }
+    }
+    val openMilestoneCount = remember(milestones) {
+        milestones.count { it.status != "completed" }
+    }
+    val totalPendingSignOffs = pendingReviewCount + openMilestoneCount
 
     val defaultApprovedComment = stringResource(R.string.portal_approved_comment_default)
     val openHttps: (String) -> Unit = { rawUrl ->
@@ -74,6 +92,7 @@ fun ClientPortalScreen(viewModel: PortalViewModel) {
     val tabs = remember(viewModel.canViewBilling) {
         buildList {
             add(R.string.portal_tab_profile)
+            add(R.string.portal_tab_deliverables)
             add(R.string.portal_tab_projects)
             if (viewModel.canViewBilling) add(R.string.portal_tab_billing)
         }
@@ -81,14 +100,81 @@ fun ClientPortalScreen(viewModel: PortalViewModel) {
     if (selectedTab >= tabs.size) selectedTab = 0
 
     Column(modifier = Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        PrimaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
             tabs.forEachIndexed { idx, labelRes ->
                 Tab(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
-                    text = { Text(stringResource(labelRes), maxLines = 1) },
+                    text = {
+                        if (labelRes == R.string.portal_tab_deliverables && totalPendingSignOffs > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge { Text(totalPendingSignOffs.toString()) }
+                                }
+                            ) {
+                                Text(
+                                    stringResource(labelRes),
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
+                            }
+                        } else {
+                            Text(stringResource(labelRes), maxLines = 1)
+                        }
+                    },
                     modifier = Modifier.testTag("portal_tab_$idx")
                 )
+            }
+        }
+
+        if (viewModel.isClient && activeClient != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("portal_client_welcome_strip")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Verified,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${stringResource(R.string.portal_welcome_badge)} · ${activeClient!!.company.ifBlank { activeClient!!.name }}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (totalPendingSignOffs > 0) {
+                                stringResource(R.string.portal_welcome_action_fmt, pendingReviewCount, openMilestoneCount)
+                            } else {
+                                stringResource(R.string.portal_welcome_all_clear)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 2
+                        )
+                    }
+                    if (selectedTab != 1 && totalPendingSignOffs > 0) {
+                        TextButton(
+                            onClick = { selectedTab = 1 },
+                            modifier = Modifier.testTag("portal_welcome_review_btn")
+                        ) {
+                            Text(stringResource(R.string.portal_welcome_review_cta))
+                        }
+                    }
+                }
             }
         }
 
@@ -143,7 +229,25 @@ fun ClientPortalScreen(viewModel: PortalViewModel) {
                 onAddDocument = { showAddClientDoc = true },
                 onOpenUrl = openHttps
             )
-            1 -> PortalProjectsTab(
+            1 -> PortalDeliverablesTab(
+                projects = projects,
+                activeProject = activeProject,
+                deliverables = deliverables,
+                milestones = milestones,
+                approvals = approvals,
+                isBusy = isBusy,
+                onSelectProject = viewModel::selectProject,
+                onPreviewDraft = { del -> previewTarget = del },
+                onApproveDeliverable = { del ->
+                    activeProject?.let { prj ->
+                        viewModel.reviewDeliverable(prj.id, del, "approved", defaultApprovedComment)
+                    }
+                },
+                onRequestRevision = { del -> revisionTarget = del },
+                onApproveMilestone = { ms -> approveMilestoneTarget = ms },
+                onOpenUrl = openHttps
+            )
+            2 -> PortalProjectsTab(
                 projects = projects,
                 activeProject = activeProject,
                 milestones = milestones,
@@ -162,7 +266,7 @@ fun ClientPortalScreen(viewModel: PortalViewModel) {
                 onRequestRevision = { del -> revisionTarget = del },
                 onOpenUrl = openHttps
             )
-            2 -> PortalBillingTab(
+            3 -> PortalBillingTab(
                 invoices = invoices,
                 payments = payments,
                 canManageBilling = viewModel.canManageBilling,
@@ -213,6 +317,42 @@ fun ClientPortalScreen(viewModel: PortalViewModel) {
             onSave = { reqTitle, details, priority, url ->
                 viewModel.submitRequirement(activeProject!!.id, reqTitle, details, priority, url) {
                     showAddRequirement = false
+                }
+            }
+        )
+    }
+    previewTarget?.let { target ->
+        DraftReviewDialog(
+            deliverable = target,
+            isBusy = isBusy,
+            onDismiss = { previewTarget = null },
+            onOpenUrl = openHttps,
+            onApprove = { comment ->
+                activeProject?.let { prj ->
+                    viewModel.reviewDeliverable(prj.id, target, "approved", comment) {
+                        previewTarget = null
+                    }
+                }
+            },
+            onRequestChanges = { comment ->
+                activeProject?.let { prj ->
+                    viewModel.reviewDeliverable(prj.id, target, "changes_requested", comment) {
+                        previewTarget = null
+                    }
+                }
+            }
+        )
+    }
+    approveMilestoneTarget?.let { target ->
+        ApproveMilestoneDialog(
+            milestone = target,
+            isBusy = isBusy,
+            onDismiss = { approveMilestoneTarget = null },
+            onConfirm = { comment ->
+                activeProject?.let { prj ->
+                    viewModel.approveMilestone(prj.id, target, comment) {
+                        approveMilestoneTarget = null
+                    }
                 }
             }
         )

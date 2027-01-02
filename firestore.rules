@@ -1228,12 +1228,27 @@ service cloud.firestore {
                             exists(/databases/$(database)/documents/projects/$(projectId)) &&
                             (canReadProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
                              (!isActiveRoleIn(['client']) || resource.data.clientVisible == true));
-        allow create, update: if isSignedIn() &&
-                                 isValidId(projectId) &&
-                                 isValidId(milestoneId) &&
-                                 exists(/databases/$(database)/documents/projects/$(projectId)) &&
-                                 canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
-                                 isValidMilestone(incoming());
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(milestoneId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) &&
+                         isValidMilestone(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(milestoneId) &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         isValidMilestone(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           canManageProject(get(/databases/$(database)/documents/projects/$(projectId)).data) ||
+                           (isActiveRoleIn(['client']) &&
+                            get(/databases/$(database)/documents/projects/$(projectId)).data.clientUserUid == request.auth.uid &&
+                            existing().clientVisible == true &&
+                            incoming().status == 'completed' &&
+                            incoming().progressPercent == 100 &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'progressPercent', 'updatedAt']))
+                         );
         allow delete: if false;
       }
 

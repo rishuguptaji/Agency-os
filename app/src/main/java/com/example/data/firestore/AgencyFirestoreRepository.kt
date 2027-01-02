@@ -1683,6 +1683,57 @@ class AgencyFirestoreRepository(private val db: FirebaseFirestore) {
         Result.failure(e)
     }
 
+    suspend fun recordMilestoneApproval(
+        projectId: String,
+        milestone: MilestoneDoc,
+        comment: String,
+        actorRole: String
+    ): Result<Unit> = try {
+        val uid = requireUserId()
+        val email = requireActorEmail()
+        val batch = db.batch()
+        val projectRef = db.collection("projects").document(projectId)
+        val msRef = projectRef.collection("milestones").document(milestone.id)
+        batch.update(
+            msRef,
+            mapOf(
+                "status" to "completed",
+                "progressPercent" to 100L,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.set(
+            projectRef.collection("approvals").document(),
+            mapOf(
+                "deliverableId" to "ms_${milestone.id}".take(128),
+                "deliverableTitle" to "[Milestone] ${milestone.title}".take(160),
+                "decision" to "approved",
+                "comment" to comment.trim().take(1000),
+                "decidedByUid" to uid,
+                "decidedByEmail" to email,
+                "decidedByRole" to actorRole,
+                "decidedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.set(
+            projectRef.collection("activities").document(),
+            mapOf(
+                "actorUid" to uid,
+                "actorEmail" to email,
+                "type" to "approval_recorded",
+                "note" to "Approved milestone ${milestone.title}".take(500),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "projects/$projectId/milestones/${milestone.id}")
+        Result.failure(e)
+    }
+
     suspend fun postProjectDiscussion(
         projectId: String,
         body: String,

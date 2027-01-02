@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Business
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.filled.SpaceDashboard
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Business
@@ -111,6 +113,7 @@ import com.example.data.remote.BackendAuthResult
 import com.example.domain.model.RoleCatalog
 import com.example.ui.components.LanguageQuickToggle
 import com.example.ui.screens.DashboardMetrics
+import com.example.ui.screens.TeamWorkloadItem
 import com.example.ui.screens.AccessMatrixScreen
 import com.example.ui.screens.AgencySettingsScreen
 import com.example.ui.screens.AiAdvisorScreen
@@ -118,6 +121,7 @@ import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.ClientPortalScreen
 import com.example.ui.screens.CrmHubScreen
 import com.example.ui.screens.DocumentsScreen
+import com.example.ui.screens.FinanceMetricsScreen
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.OverviewScreen
@@ -207,6 +211,14 @@ enum class AgencyRoute(
         testTag = "nav_portal",
         showInBottomBar = false
     ),
+    FINANCE(
+        route = "finance",
+        labelRes = R.string.nav_finance,
+        selectedIcon = Icons.Filled.AccountBalanceWallet,
+        unselectedIcon = Icons.Outlined.AccountBalanceWallet,
+        testTag = "nav_finance",
+        showInBottomBar = false
+    ),
     MESSAGES(
         route = "messages",
         labelRes = R.string.nav_messages,
@@ -289,6 +301,7 @@ internal fun isRouteVisibleForRole(route: AgencyRoute, role: String): Boolean = 
     AgencyRoute.PEOPLE -> role != "client"
     AgencyRoute.CALENDAR -> role != "client"
     AgencyRoute.PORTAL -> role in setOf("owner", "administrator", "project_manager", "accountant", "client")
+    AgencyRoute.FINANCE -> role in setOf("owner", "administrator", "accountant", "project_manager")
     AgencyRoute.MESSAGES -> true
     AgencyRoute.DOCUMENTS -> true
     AgencyRoute.NOTIFICATIONS -> true
@@ -521,7 +534,10 @@ fun AgencyApp(
                     composable(AgencyRoute.OVERVIEW.route) {
                         val leadsState by crmViewModel.leadsState.collectAsStateWithLifecycle()
                         val projectsState by projectsViewModel.projectsState.collectAsStateWithLifecycle()
+                        val dashboardDeliverables by projectsViewModel.dashboardDeliverables.collectAsStateWithLifecycle()
+                        val dashboardMilestones by projectsViewModel.dashboardMilestones.collectAsStateWithLifecycle()
                         val tasksState by tasksViewModel.tasksState.collectAsStateWithLifecycle()
+                        val employeesState by hrViewModel.employeesState.collectAsStateWithLifecycle()
                         val attendanceState by hrViewModel.attendanceState.collectAsStateWithLifecycle()
                         val leaveState by hrViewModel.leaveState.collectAsStateWithLifecycle()
                         val invoices by portalViewModel.invoices.collectAsStateWithLifecycle()
@@ -529,14 +545,15 @@ fun AgencyApp(
                         val unreadThreads by messagesViewModel.unreadThreadCount.collectAsStateWithLifecycle()
 
                         val metrics = remember(
-                            leadsState, projectsState, tasksState,
-                            attendanceState, leaveState, invoices,
+                            leadsState, projectsState, dashboardDeliverables, dashboardMilestones,
+                            tasksState, employeesState, attendanceState, leaveState, invoices,
                             conversations, unreadThreads
                         ) {
                             val today = todayIsoDateIst()
                             val leads = (leadsState as? CrmListState.Ready)?.items.orEmpty().filterNot { it.isArchived }
                             val projects = (projectsState as? CrmListState.Ready)?.items.orEmpty().filterNot { it.isArchived }
                             val tasks = (tasksState as? CrmListState.Ready)?.items.orEmpty().filterNot { it.isArchived }
+                            val employees = (employeesState as? CrmListState.Ready)?.items.orEmpty().filterNot { it.isArchived }
                             val attendance = (attendanceState as? CrmListState.Ready)?.items.orEmpty()
                             val leaves = (leaveState as? CrmListState.Ready)?.items.orEmpty()
 
@@ -556,6 +573,33 @@ fun AgencyApp(
                             val overdueInvoices = validInvoices.count {
                                 it.dueDate.isNotBlank() && it.dueDate < today && it.paidPaise < it.totalPaise
                             }
+
+                            val teamWorkload = employees
+                                .filter { it.userUid.isNotBlank() }
+                                .map { emp ->
+                                    val empTasks = tasks.filter { emp.userUid in it.assigneeUids }
+                                    val empActive = empTasks.count {
+                                        val st = TaskStatus.fromWire(it.status)
+                                        st != TaskStatus.COMPLETED && st != TaskStatus.CANCELLED
+                                    }
+                                    val empOverdue = empTasks.count { isTaskOverdue(it.deadline, it.status, today) }
+                                    val empProjects = activeProjects.count {
+                                        it.managerUid == emp.userUid || emp.userUid in it.teamMemberUids
+                                    }
+                                    val loggedMins = empTasks.sumOf { it.totalMinutesLogged.coerceAtLeast(0L) }
+                                    val sub = listOf(emp.designation, emp.department)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" · ")
+                                    TeamWorkloadItem(
+                                        userUid = emp.userUid,
+                                        name = emp.fullName.ifBlank { emp.email },
+                                        subtitle = sub,
+                                        activeTasks = empActive,
+                                        overdueTasks = empOverdue,
+                                        activeProjects = empProjects,
+                                        loggedMinutes = loggedMins
+                                    )
+                                }
 
                             DashboardMetrics(
                                 activeLeads = activeLeads.size,
@@ -578,7 +622,10 @@ fun AgencyApp(
                                 totalUnpaidPaise = totalUnpaid,
                                 overdueInvoices = overdueInvoices,
                                 totalThreads = conversations.size,
-                                unreadThreads = unreadThreads
+                                unreadThreads = unreadThreads,
+                                activeDeliverables = dashboardDeliverables,
+                                agencyMilestones = dashboardMilestones,
+                                teamWorkload = teamWorkload
                             )
                         }
 
@@ -592,12 +639,14 @@ fun AgencyApp(
                             canSeePeople = isRouteVisibleForRole(AgencyRoute.PEOPLE, userRole),
                             canSeeBilling = portalViewModel.canViewBilling,
                             canSeePortal = isRouteVisibleForRole(AgencyRoute.PORTAL, userRole),
+                            canSeeFinance = isRouteVisibleForRole(AgencyRoute.FINANCE, userRole),
                             canSeeAdvisor = isRouteVisibleForRole(AgencyRoute.ADVISOR, userRole),
                             onOpenCrm = { navigateTo(AgencyRoute.CRM) },
                             onOpenProjects = { navigateTo(AgencyRoute.PROJECTS) },
                             onOpenTasks = { navigateTo(AgencyRoute.TASKS) },
                             onOpenPeople = { navigateTo(AgencyRoute.PEOPLE) },
                             onOpenPortal = { navigateTo(AgencyRoute.PORTAL) },
+                            onOpenFinance = { navigateTo(AgencyRoute.FINANCE) },
                             onOpenMessages = { navigateTo(AgencyRoute.MESSAGES) },
                             onOpenAdvisor = { navigateTo(AgencyRoute.ADVISOR) }
                         )
@@ -619,6 +668,19 @@ fun AgencyApp(
                     }
                     composable(AgencyRoute.PORTAL.route) {
                         ClientPortalScreen(viewModel = portalViewModel)
+                    }
+                    composable(AgencyRoute.FINANCE.route) {
+                        val projectsState by projectsViewModel.projectsState.collectAsStateWithLifecycle()
+                        val projectBudgets by projectsViewModel.projectBudgets.collectAsStateWithLifecycle()
+                        val tasksState by tasksViewModel.tasksState.collectAsStateWithLifecycle()
+                        val invoices by portalViewModel.invoices.collectAsStateWithLifecycle()
+                        FinanceMetricsScreen(
+                            projects = (projectsState as? CrmListState.Ready)?.items.orEmpty(),
+                            projectBudgets = projectBudgets,
+                            tasks = (tasksState as? CrmListState.Ready)?.items.orEmpty(),
+                            invoices = invoices,
+                            canViewInvoices = portalViewModel.canManageBilling
+                        )
                     }
                     composable(AgencyRoute.MESSAGES.route) {
                         MessagesScreen(viewModel = messagesViewModel)

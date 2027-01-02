@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Forum
@@ -52,10 +53,29 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.firestore.formatInrFromPaise
 import com.example.ui.components.SectionHeader
+import com.example.ui.reports.AgencyPdfReportGenerator
+import com.example.ui.reports.PdfReportOptions
+import com.example.ui.state.DashboardDeliverableItem
+import com.example.ui.state.DashboardMilestoneItem
 import com.example.ui.theme.LocalAgencyStatusColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class DashboardMetrics(
     val activeLeads: Int = 0,
@@ -76,7 +96,10 @@ data class DashboardMetrics(
     val totalUnpaidPaise: Long = 0L,
     val overdueInvoices: Int = 0,
     val totalThreads: Int = 0,
-    val unreadThreads: Int = 0
+    val unreadThreads: Int = 0,
+    val activeDeliverables: List<DashboardDeliverableItem> = emptyList(),
+    val agencyMilestones: List<DashboardMilestoneItem> = emptyList(),
+    val teamWorkload: List<TeamWorkloadItem> = emptyList()
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -91,17 +114,86 @@ fun OverviewScreen(
     canSeePeople: Boolean,
     canSeeBilling: Boolean,
     canSeePortal: Boolean,
+    canSeeFinance: Boolean = false,
     canSeeAdvisor: Boolean,
     onOpenCrm: () -> Unit,
     onOpenProjects: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenPeople: () -> Unit,
     onOpenPortal: () -> Unit,
+    onOpenFinance: () -> Unit = {},
     onOpenMessages: () -> Unit,
     onOpenAdvisor: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val statusColors = LocalAgencyStatusColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var showExportDialog by remember { mutableStateOf(false) }
+    var isExportingPdf by remember { mutableStateOf(false) }
+    var pendingExportOptions by remember { mutableStateOf<PdfReportOptions?>(null) }
+    var exportBanner by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
+
+    val shareChooserTitle = stringResource(R.string.dash_export_share_chooser)
+    val createPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val opts = pendingExportOptions
+        pendingExportOptions = null
+        if (uri == null || opts == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isExportingPdf = true
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        AgencyPdfReportGenerator.generateToStream(metrics, opts, out)
+                    } ?: error("Output stream unavailable")
+                }
+            }
+            isExportingPdf = false
+            showExportDialog = false
+            exportBanner = if (result.isSuccess) {
+                R.string.dash_export_saved_ok to false
+            } else {
+                R.string.dash_export_save_err to true
+            }
+        }
+    }
+
+    val handleSharePdf: (PdfReportOptions) -> Unit = { opts ->
+        scope.launch {
+            isExportingPdf = true
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    AgencyPdfReportGenerator.generateToCacheFile(context, metrics, opts)
+                }
+            }
+            isExportingPdf = false
+            result.onSuccess { pdfFile ->
+                val shareOk = runCatching {
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        pdfFile
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, shareChooserTitle))
+                }.isSuccess
+                showExportDialog = false
+                if (!shareOk) {
+                    exportBanner = R.string.dash_export_share_err to true
+                }
+            }.onFailure {
+                showExportDialog = false
+                exportBanner = R.string.dash_export_share_err to true
+            }
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -111,6 +203,38 @@ fun OverviewScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            exportBanner?.let { (msgRes, isError) ->
+                item {
+                    Surface(
+                        color = if (isError) MaterialTheme.colorScheme.errorContainer
+                        else statusColors.successContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dash_export_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = stringResource(msgRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isError) MaterialTheme.colorScheme.onErrorContainer
+                                else statusColors.success,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { exportBanner = null }) {
+                                Text(stringResource(R.string.crm_close))
+                            }
+                        }
+                    }
+                }
+            }
+
             // Hero welcome banner
             item {
                 Card(
@@ -137,52 +261,95 @@ fun OverviewScreen(
                                     )
                                 )
                         )
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(20.dp)
+                                .padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            Column(modifier = Modifier.weight(1f)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = stringResource(R.string.phase_badge),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = statusColors.onHero,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.phase_badge),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = statusColors.onHero,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = statusColors.success.copy(alpha = 0.28f)
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.auth_role_badge, userRole),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = statusColors.onHero,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = statusColors.success.copy(alpha = 0.28f)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.auth_role_badge, userRole),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = statusColors.onHero,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = stringResource(R.string.dash_greeting),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = statusColors.onHero
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = userEmail?.takeIf { it.isNotBlank() }?.let {
+                                        "${stringResource(R.string.dash_subtitle)} ($it)"
+                                    } ?: stringResource(R.string.dash_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = statusColors.onHero.copy(alpha = 0.86f)
+                                )
+                                if (canSeeProjects) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = statusColors.onHero.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.dash_hero_deliverables_pill, metrics.activeDeliverables.size),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = statusColors.onHero,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = statusColors.onHero.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.dash_hero_milestones_pill, metrics.agencyMilestones.size),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = statusColors.onHero,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = stringResource(R.string.dash_greeting),
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = statusColors.onHero
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = userEmail?.takeIf { it.isNotBlank() }?.let {
-                                    "${stringResource(R.string.dash_subtitle)} ($it)"
-                                } ?: stringResource(R.string.dash_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = statusColors.onHero.copy(alpha = 0.86f)
-                            )
+                            if (canSeeProjects) {
+                                ProjectProgressRing(
+                                    progressPercent = metrics.avgProjectProgress,
+                                    label = stringResource(R.string.dash_hero_delivery_label),
+                                    trackColor = statusColors.onHero.copy(alpha = 0.22f),
+                                    progressColor = statusColors.success,
+                                    contentColor = statusColors.onHero
+                                )
+                            }
                         }
                     }
                 }
@@ -240,6 +407,14 @@ fun OverviewScreen(
                                 modifier = Modifier.testTag("dash_quick_portal")
                             )
                         }
+                        if (canSeeFinance) {
+                            AssistChip(
+                                onClick = onOpenFinance,
+                                leadingIcon = { Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(stringResource(R.string.dash_open_finance)) },
+                                modifier = Modifier.testTag("dash_quick_finance")
+                            )
+                        }
                         AssistChip(
                             onClick = onOpenMessages,
                             leadingIcon = { Icon(Icons.Outlined.Forum, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -252,6 +427,14 @@ fun OverviewScreen(
                                 leadingIcon = { Icon(Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 label = { Text(stringResource(R.string.dash_open_advisor)) },
                                 modifier = Modifier.testTag("dash_quick_advisor")
+                            )
+                        }
+                        if (canSeeProjects || canSeePeople) {
+                            AssistChip(
+                                onClick = { showExportDialog = true },
+                                leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = { Text(stringResource(R.string.dash_export_pdf)) },
+                                modifier = Modifier.testTag("dash_quick_export_pdf")
                             )
                         }
                     }
@@ -349,6 +532,36 @@ fun OverviewScreen(
                 }
             }
 
+            // Active Client Deliverables
+            if (canSeeProjects) {
+                item {
+                    ActiveDeliverablesSection(
+                        deliverables = metrics.activeDeliverables,
+                        onViewAll = onOpenProjects
+                    )
+                }
+            }
+
+            // Agency Milestones Timeline
+            if (canSeeProjects) {
+                item {
+                    AgencyMilestonesTimelineSection(
+                        milestones = metrics.agencyMilestones,
+                        onViewAll = onOpenProjects
+                    )
+                }
+            }
+
+            // Team Workload Summary
+            if (canSeePeople) {
+                item {
+                    TeamWorkloadSummarySection(
+                        teamWorkload = metrics.teamWorkload,
+                        onViewAll = onOpenPeople
+                    )
+                }
+            }
+
             // Lead Conversion Funnel
             if (canSeeCrm) {
                 item {
@@ -427,6 +640,23 @@ fun OverviewScreen(
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+
+    if (showExportDialog) {
+        ExportReportDialog(
+            metrics = metrics,
+            canSeePeople = canSeePeople,
+            canSeeProjects = canSeeProjects,
+            userEmail = userEmail,
+            userRole = userRole,
+            isExporting = isExportingPdf,
+            onDismiss = { showExportDialog = false },
+            onSavePdf = { opts ->
+                pendingExportOptions = opts
+                createPdfLauncher.launch(AgencyPdfReportGenerator.defaultFilename())
+            },
+            onSharePdf = handleSharePdf
+        )
     }
 }
 

@@ -209,6 +209,18 @@ class PortalViewModel(
         agencyRepo.recordDeliverableApproval(projectId, deliverable, decision, comment, currentUserRole)
     }
 
+    fun approveMilestone(
+        projectId: String,
+        milestone: MilestoneDoc,
+        comment: String,
+        onDone: () -> Unit = {}
+    ) = runAction(
+        successRes = R.string.portal_msg_ms_approved,
+        onDone = onDone
+    ) {
+        agencyRepo.recordMilestoneApproval(projectId, milestone, comment, currentUserRole)
+    }
+
     fun createInvoice(
         client: ClientDoc,
         project: ProjectDoc?,

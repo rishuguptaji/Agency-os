@@ -37,6 +37,22 @@ data class ProjectsUiState(
     val errorMessage: String? = null
 )
 
+data class DashboardDeliverableItem(
+    val projectId: String,
+    val projectCode: String,
+    val projectName: String,
+    val clientName: String,
+    val deliverable: DeliverableDoc
+)
+
+data class DashboardMilestoneItem(
+    val projectId: String,
+    val projectCode: String,
+    val projectName: String,
+    val clientName: String,
+    val milestone: MilestoneDoc
+)
+
 class ProjectsViewModel(
     val currentUserId: String,
     val currentUserRole: String,
@@ -102,7 +118,20 @@ class ProjectsViewModel(
     private val _selectedActivities = MutableStateFlow<List<CrmActivityDoc>>(emptyList())
     val selectedActivities: StateFlow<List<CrmActivityDoc>> = _selectedActivities.asStateFlow()
 
+    private val _dashboardDeliverables = MutableStateFlow<List<DashboardDeliverableItem>>(emptyList())
+    val dashboardDeliverables: StateFlow<List<DashboardDeliverableItem>> = _dashboardDeliverables.asStateFlow()
+
+    private val _dashboardMilestones = MutableStateFlow<List<DashboardMilestoneItem>>(emptyList())
+    val dashboardMilestones: StateFlow<List<DashboardMilestoneItem>> = _dashboardMilestones.asStateFlow()
+
+    private val _projectBudgets = MutableStateFlow<Map<String, ProjectBudgetDoc>>(emptyMap())
+    val projectBudgets: StateFlow<Map<String, ProjectBudgetDoc>> = _projectBudgets.asStateFlow()
+
     private var detailJobs: List<Job> = emptyList()
+    private var dashboardJobs: List<Job> = emptyList()
+    private val deliverablesByProject = mutableMapOf<String, List<DashboardDeliverableItem>>()
+    private val milestonesByProject = mutableMapOf<String, List<DashboardMilestoneItem>>()
+    private val budgetsByProject = mutableMapOf<String, ProjectBudgetDoc>()
 
     init {
         viewModelScope.launch {
@@ -111,7 +140,10 @@ class ProjectsViewModel(
                     if (err is CancellationException) throw err
                     _projectsState.value = CrmListState.Error(err.localizedMessage ?: "Failed to load projects.")
                 }
-                .collect { _projectsState.value = CrmListState.Ready(it) }
+                .collect { projects ->
+                    _projectsState.value = CrmListState.Ready(projects)
+                    syncDashboardProjectFeeds(projects)
+                }
         }
 
         if (canManageAllProjects) {
@@ -137,6 +169,91 @@ class ProjectsViewModel(
     fun setStatusFilter(status: ProjectStatus?) = _uiState.update { it.copy(statusFilter = status) }
     fun setPriorityFilter(priority: ProjectPriority?) = _uiState.update { it.copy(priorityFilter = priority) }
     fun setShowArchived(show: Boolean) = _uiState.update { it.copy(showArchived = show) }
+
+    private fun syncDashboardProjectFeeds(allProjects: List<ProjectDoc>) {
+        dashboardJobs.forEach { it.cancel() }
+        dashboardJobs = emptyList()
+        deliverablesByProject.clear()
+        milestonesByProject.clear()
+        budgetsByProject.clear()
+
+        val budgetEligibleProjects = allProjects
+            .filter { !it.isArchived && it.id.isNotBlank() && canReadBudgetFor(it) }
+            .take(16)
+        val activeProjects = allProjects
+            .filter { !it.isArchived && it.status != "completed" && it.status != "cancelled" && it.id.isNotBlank() }
+            .take(12)
+
+        if (activeProjects.isEmpty() && budgetEligibleProjects.isEmpty()) {
+            _dashboardDeliverables.value = emptyList()
+            _dashboardMilestones.value = emptyList()
+            _projectBudgets.value = emptyMap()
+            return
+        }
+
+        val jobs = mutableListOf<Job>()
+        budgetEligibleProjects.forEach { proj ->
+            jobs += viewModelScope.launch {
+                firestoreRepo.observeProjectBudget(proj.id)
+                    .catch { err -> if (err is CancellationException) throw err }
+                    .collect { budget ->
+                        if (budget != null) {
+                            budgetsByProject[proj.id] = budget
+                        } else {
+                            budgetsByProject.remove(proj.id)
+                        }
+                        _projectBudgets.value = budgetsByProject.toMap()
+                    }
+            }
+        }
+        activeProjects.forEach { proj ->
+            jobs += viewModelScope.launch {
+                firestoreRepo.observeProjectDeliverables(proj.id, isClientRole)
+                    .catch { err -> if (err is CancellationException) throw err }
+                    .collect { list ->
+                        deliverablesByProject[proj.id] = list.map { del ->
+                            DashboardDeliverableItem(
+                                projectId = proj.id,
+                                projectCode = proj.projectCode,
+                                projectName = proj.name,
+                                clientName = proj.clientName,
+                                deliverable = del
+                            )
+                        }
+                        _dashboardDeliverables.value = deliverablesByProject.values.flatten()
+                            .sortedWith(
+                                compareBy<DashboardDeliverableItem> {
+                                    when (it.deliverable.status) {
+                                        "changes_requested" -> 0
+                                        "submitted" -> 1
+                                        "draft" -> 2
+                                        "approved" -> 3
+                                        else -> 4
+                                    }
+                                }.thenBy { it.deliverable.dueDate.ifBlank { "9999-12-31" } }
+                            )
+                    }
+            }
+            jobs += viewModelScope.launch {
+                firestoreRepo.observeProjectMilestones(proj.id, isClientRole)
+                    .catch { err -> if (err is CancellationException) throw err }
+                    .collect { list ->
+                        milestonesByProject[proj.id] = list.map { ms ->
+                            DashboardMilestoneItem(
+                                projectId = proj.id,
+                                projectCode = proj.projectCode,
+                                projectName = proj.name,
+                                clientName = proj.clientName,
+                                milestone = ms
+                            )
+                        }
+                        _dashboardMilestones.value = milestonesByProject.values.flatten()
+                            .sortedBy { it.milestone.dueDate.ifBlank { "9999-12-31" } }
+                    }
+            }
+        }
+        dashboardJobs = jobs
+    }
 
     fun watchProjectDetails(project: ProjectDoc?) {
         detailJobs.forEach { it.cancel() }

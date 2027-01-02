@@ -359,3 +359,117 @@ test("clients cannot read internal rooms, other clients' conversations, or inter
     }),
   );
 });
+
+test("owning client can approve clientVisible milestones and log approval + activity; hidden fields and other clients are blocked", async () => {
+  await seedUser("cli_a", "a@alpha.example", "client");
+  await seedUser("cli_b", "b@beta.example", "client");
+  await seedUser("pm_uid", "pm@agency.example", "project_manager");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = dbFor(ctx);
+    await setDoc(doc(db, "projects", "proj_a"), {
+      projectCode: "PRJ-0001",
+      name: "Alpha Website",
+      clientId: "client_a",
+      clientName: "Alpha Corp",
+      clientUserUid: "cli_a",
+      managerUid: "pm_uid",
+      teamMemberUids: ["pm_uid"],
+      startDate: "2026-12-01",
+      deadline: "2027-01-31",
+      priority: "high",
+      status: "in_progress",
+      progressPercent: 50,
+      isArchived: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, "projects", "proj_a", "milestones", "ms_visible"), {
+      title: "Homepage Design",
+      description: "Final desktop and mobile hero layouts",
+      dueDate: "2026-12-20",
+      status: "in_progress",
+      progressPercent: 80,
+      clientVisible: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, "projects", "proj_a", "milestones", "ms_hidden"), {
+      title: "Internal QA Audit",
+      description: "Staff-only security checklist",
+      dueDate: "2026-12-25",
+      status: "in_progress",
+      progressPercent: 40,
+      clientVisible: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  const dbA = dbFor(userCtx("cli_a", "a@alpha.example"));
+  const dbB = dbFor(userCtx("cli_b", "b@beta.example"));
+
+  // Client A cannot approve hidden milestone or tamper with fields / non-100 progress
+  await assertFails(
+    updateDoc(doc(dbA, "projects", "proj_a", "milestones", "ms_hidden"), {
+      status: "completed",
+      progressPercent: 100,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(dbA, "projects", "proj_a", "milestones", "ms_visible"), {
+      title: "Tampered Title",
+      status: "completed",
+      progressPercent: 100,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(dbA, "projects", "proj_a", "milestones", "ms_visible"), {
+      status: "completed",
+      progressPercent: 90,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Client B cannot approve Client A's visible milestone
+  await assertFails(
+    updateDoc(doc(dbB, "projects", "proj_a", "milestones", "ms_visible"), {
+      status: "completed",
+      progressPercent: 100,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Owning client A can approve own visible milestone + write approval + activity records
+  await assertSucceeds(
+    updateDoc(doc(dbA, "projects", "proj_a", "milestones", "ms_visible"), {
+      status: "completed",
+      progressPercent: 100,
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(dbA, "projects", "proj_a", "approvals", "app_ms_1"), {
+      deliverableId: "ms_ms_visible",
+      deliverableTitle: "[Milestone] Homepage Design",
+      decision: "approved",
+      comment: "Looks great, approved.",
+      decidedByUid: "cli_a",
+      decidedByEmail: "a@alpha.example",
+      decidedByRole: "client",
+      decidedAt: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(
+    setDoc(doc(dbA, "projects", "proj_a", "activities", "act_ms_1"), {
+      type: "approval_recorded",
+      note: "Approved milestone Homepage Design",
+      actorUid: "cli_a",
+      actorEmail: "a@alpha.example",
+      createdAt: serverTimestamp(),
+    }),
+  );
+});
+
